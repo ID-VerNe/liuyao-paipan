@@ -10,10 +10,6 @@ export default defineConfig({
         target: 'http://localhost:8080',
         changeOrigin: true,
       },
-      '/agent.php': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
       '/tools.php': {
         target: 'http://localhost:8080',
         changeOrigin: true,

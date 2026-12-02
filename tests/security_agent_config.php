@@ -142,6 +142,27 @@ eq($cfgViaEnvFile['model'], $proxyCfg['model'], 'LlmProxy 与 LiuyaoAgent 解析
 eq($cfgViaEnvFile['config_file'], $proxyCfg['config_file'], '两者记录同一个配置文件路径');
 putenv('LIUYAO_CONFIG_FILE');
 
+echo "=== 同一根目录下的配置文件：两边解析到同一个路径 ===\n";
+// 线上最常见的形态：只有站点根目录下的 agent-config.local.php，没有 env 覆盖。
+// 这时 LlmProxy（/llm.php 用）和 LiuyaoAgent 必须解析到同一个文件，否则 health 正常但解卦走错网关。
+putenv('LIUYAO_CONFIG_FILE');
+putenv('LIUYAO_LLM_BASE');
+putenv('LIUYAO_LLM_MODEL');
+putenv('LIUYAO_LLM_KEY');
+file_put_contents(
+    $tmpRoot . '/agent-config.local.php',
+    "<?php\nreturn ['base_url' => 'https://shared-root.example.com/v1', 'model' => 'shared-model'];"
+);
+$agentShared = new LiuyaoAgent($malicious, $tmpRoot);
+$proxyShared = new LlmProxy($tmpRoot);
+$cfgShared = cfgOf($agentShared);
+$proxySharedCfg = (function () { return $this->cfg; })->call($proxyShared);
+eq('https://shared-root.example.com/v1', $cfgShared['base_url'], '根目录配置文件对 LiuyaoAgent 生效');
+eq($cfgShared['config_file'], $proxySharedCfg['config_file'], '同一根目录时两者的 config_file 完全相同');
+eq($cfgShared['base_url'], $proxySharedCfg['base_url'], '同一根目录时两者解析出同一个 base_url');
+eq($cfgShared['model'], $proxySharedCfg['model'], '同一根目录时两者解析出同一个 model');
+ok(str_ends_with(str_replace('\\', '/', $cfgShared['config_file']), '/agent-config.local.php'), '记录的是根目录下的实际文件');
+
 echo "=== 根上一级目录也能被找到 ===\n";
 $parentRoot = $tmpRoot . '/nested/site';
 @mkdir($parentRoot, 0777, true);

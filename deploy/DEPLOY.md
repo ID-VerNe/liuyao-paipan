@@ -151,9 +151,7 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
 
 ## 8. 已排除的旧文件
 
-部署包**不包含**旧单轮 `agent.php`。新前端只使用 `tools.php` + `llm.php`。
-
-`liuyao-frontend/src/hooks/useInterpret.ts` 是残留死代码：它仍在调 `agent.php?action=plan`，但当前没有任何模块 import 它。留着容易让人误以为这条链路还在用；清理前**不要**因为看到它就把 `agent.php` 传上线。
+部署包**不包含**旧单轮 `agent.php`。新前端只使用 `tools.php` + `llm.php`；前端代码里也没有任何地方再引用 `agent.php?action=plan`（原来的 `useInterpret.ts` 及其 Vite 代理均已删除）。
 
 如果线上仍有旧页面在调用 `agent.php`，请先确认它已经下线，再把旧文件从站点根目录移除。
 
