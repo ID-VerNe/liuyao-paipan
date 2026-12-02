@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import type { DivinationResult } from '../types';
 import { parseJsonLoose } from '../lib/parseJson';
 
@@ -6,6 +6,7 @@ export interface UseDivinationReturn {
   readonly result: DivinationResult | null;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly revision: number;
   readonly performDivination: (coins?: readonly number[]) => void;
   readonly restore: (result: DivinationResult, coins: readonly number[] | null) => void;
   readonly reset: () => void;
@@ -13,6 +14,7 @@ export interface UseDivinationReturn {
 }
 
 const API_BASE = '';
+const REQUEST_TIMEOUT_MS = 30_000;
 
 function messageForError(err: unknown): string {
   if (err instanceof Error) {
@@ -31,8 +33,30 @@ export function useDivination(): UseDivinationReturn {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [coins, setCoins] = useState<readonly number[] | null>(null);
+  const [revision, setRevision] = useState(0);
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const cancelPending = useCallback(() => {
+    requestIdRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
+  useEffect(() => () => {
+    requestIdRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
 
   const performDivination = useCallback(async (coins?: readonly number[]) => {
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
     setLoading(true);
     setError(null);
 
@@ -42,45 +66,63 @@ export function useDivination(): UseDivinationReturn {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ coins: coins || 'random' }),
+        signal: controller.signal,
       };
 
       const response = await fetch(url, options);
+      if (requestId !== requestIdRef.current) return;
       if (!response.ok) {
         throw new Error(`API 请求失败: ${response.status}`);
       }
 
       const text = await response.text();
+      if (requestId !== requestIdRef.current) return;
       const data = parseJsonLoose<DivinationResult & { coins?: readonly number[]; error?: string }>(text);
+      if (requestId !== requestIdRef.current) return;
 
       if (data.error) {
         throw new Error(data.error);
       }
 
       setResult(data as DivinationResult);
+      setRevision((value) => value + 1);
       if (data.coins) {
         setCoins(data.coins);
       }
     } catch (err) {
-      // 重排失败不清空上一次成功结果；页面用非阻塞提示说明仍在显示旧盘。
-      setError(messageForError(err));
+      if (requestId !== requestIdRef.current) return;
+      if (controller.signal.aborted) {
+        setError('排盘请求超时（30 秒）。请检查网络后重试，或先查看示例数据。');
+      } else {
+        // 重排失败不清空上一次成功结果；页面用非阻塞提示说明仍在显示旧盘。
+        setError(messageForError(err));
+      }
     } finally {
-      setLoading(false);
+      window.clearTimeout(timeoutId);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        abortRef.current = null;
+      }
     }
   }, []);
 
   const reset = useCallback(() => {
+    cancelPending();
     setResult(null);
     setError(null);
     setCoins(null);
     setLoading(false);
-  }, []);
+    setRevision((value) => value + 1);
+  }, [cancelPending]);
 
   const restore = useCallback((nextResult: DivinationResult, nextCoins: readonly number[] | null) => {
+    cancelPending();
     setResult(nextResult);
     setCoins(nextCoins);
     setError(null);
     setLoading(false);
-  }, []);
+    setRevision((value) => value + 1);
+  }, [cancelPending]);
 
-  return { result, loading, error, performDivination, restore, reset, coins };
+  return { result, loading, error, revision, performDivination, restore, reset, coins };
 }
