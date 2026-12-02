@@ -247,6 +247,23 @@ eq('IP_BUDGET_EXCEEDED', $quota->checkBudget('8.8.8.8', 50)['error'] ?? '', '110
 $quota->recordTokens('9.9.9.9', 150);
 eq('BUDGET_EXHAUSTED', $quota->checkBudget('10.10.10.10', 0)['error'] ?? '', '全局 210 > 200 被熔断');
 
+// 日 token 预算默认关闭：0 = 不限，不能因为累计超过旧上限而拦截
+echo "[Quota 日预算关闭]\n";
+$defaultQuota = new Quota($secRoot . '/quota-default');
+eq(0, $defaultQuota->limit('tokens_ip_day'), '默认 IP token 预算为 0');
+eq(0, $defaultQuota->limit('tokens_global_day'), '默认全局 token 预算为 0');
+$defaultQuota->recordTokens('4.4.4.4', 1000000);
+ok($defaultQuota->checkBudget('4.4.4.4', 1000000)['ok'] === true, '默认 0 时超过旧 150k 仍放行');
+
+// 显式环境变量 0 也必须生效，不能被 PHP 的 ?: 吞掉
+putenv('LIUYAO_MAX_TOKENS_PER_IP_DAY=0');
+putenv('LIUYAO_MAX_TOKENS_GLOBAL_DAY=0');
+$envZeroQuota = new Quota($secRoot . '/quota-env-zero');
+eq(0, $envZeroQuota->limit('tokens_ip_day'), '环境变量显式 0 生效（IP）');
+eq(0, $envZeroQuota->limit('tokens_global_day'), '环境变量显式 0 生效（全局）');
+putenv('LIUYAO_MAX_TOKENS_PER_IP_DAY');
+putenv('LIUYAO_MAX_TOKENS_GLOBAL_DAY');
+
 // 跨日归零：直接写一个旧日期的计数文件
 Storage::writeJson($qdir . '/ip-' . hash('sha256', '6.6.6.6') . '.json', ['day' => '20000101', 'tokens' => 999]);
 eq(0, $quota->tokensTodayIp('6.6.6.6'), '跨日计数归零');

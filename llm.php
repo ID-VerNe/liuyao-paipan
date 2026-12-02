@@ -117,8 +117,14 @@ if (!$valid['ok']) {
 $estimate = (int)($valid['estimated_tokens'] ?? ((int)ceil(((int)($valid['chars'] ?? 0)) / 4) + 512));
 $budget = $guard->quota()->checkBudget($ip, $estimate);
 if (!$budget['ok']) {
-    $error = (string)($budget['error'] ?? 'BUDGET_EXHAUSTED');
-    llm_reply_error($error === 'BUDGET_EXHAUSTED' ? 503 : 429, $error, '模型额度已用尽，请稍后再试');
+    $error = (string)($budget['error'] ?? 'IP_BUDGET_EXCEEDED');
+    if ($error === 'BUDGET_EXHAUSTED') {
+        llm_reply_error(503, $error, '本地全局日 token 预算已用尽，请稍后再试（不是模型账户额度）');
+    }
+    if ($error === 'IP_BUDGET_EXCEEDED') {
+        llm_reply_error(429, $error, '本地每 IP 日 token 预算已用尽，请稍后再试（不是模型账户额度）');
+    }
+    llm_reply_error(429, $error, '本地日 token 预算已用尽，请稍后再试（不是模型账户额度）');
 }
 
 header('Content-Type: application/json; charset=utf-8');

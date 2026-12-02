@@ -8,10 +8,11 @@ namespace LiuYao\Security;
  * 四个维度（均可通过环境变量覆盖）：
  *   - 每 IP 每小时请求数      LIUYAO_MAX_REQ_PER_HOUR_IP   （默认 60）
  *   - 每 session 请求数       LIUYAO_MAX_REQ_PER_SESSION   （默认 40，由 SessionStore 记）
- *   - 每 IP 每日 token        LIUYAO_MAX_TOKENS_PER_IP_DAY （默认 150000）
- *   - 全局每日 token          LIUYAO_MAX_TOKENS_GLOBAL_DAY （默认 1500000）
+ *   - 每 IP 每日 token        LIUYAO_MAX_TOKENS_PER_IP_DAY （默认 0 = 不限）
+ *   - 全局每日 token          LIUYAO_MAX_TOKENS_GLOBAL_DAY （默认 0 = 不限）
  * 另有请求体上限、签发频率上限。
  *
+ * token 预算默认关闭；显式设置正数时才会在同一自然日内熔断。
  * 计数文件放在 Web 根之外；跨日自动归零。
  */
 class Quota
@@ -25,8 +26,8 @@ class Quota
         $defaults = [
             'req_hour_ip' => (int)(getenv('LIUYAO_MAX_REQ_PER_HOUR_IP') ?: 60),
             'req_session' => (int)(getenv('LIUYAO_MAX_REQ_PER_SESSION') ?: 40),
-            'tokens_ip_day' => (int)(getenv('LIUYAO_MAX_TOKENS_PER_IP_DAY') ?: 150000),
-            'tokens_global_day' => (int)(getenv('LIUYAO_MAX_TOKENS_GLOBAL_DAY') ?: 1500000),
+            'tokens_ip_day' => self::envInt('LIUYAO_MAX_TOKENS_PER_IP_DAY', 0),
+            'tokens_global_day' => self::envInt('LIUYAO_MAX_TOKENS_GLOBAL_DAY', 0),
             'input_chars' => (int)(getenv('LIUYAO_MAX_INPUT_CHARS') ?: 120000),
             'messages' => (int)(getenv('LIUYAO_MAX_MESSAGES') ?: 50),
             'tools' => (int)(getenv('LIUYAO_MAX_TOOLS') ?: 16),
@@ -37,6 +38,21 @@ class Quota
             'tool_payload_bytes' => (int)(getenv('LIUYAO_MAX_TOOL_PAYLOAD_BYTES') ?: 2000000),
         ];
         $this->limits = array_merge($defaults, $overrides);
+    }
+
+    /**
+     * 读取整数环境变量。
+     *
+     * 这里不能写成 `getenv($name) ?: $default`：字符串 "0" 在 PHP 里是假值，
+     * 会把“显式关闭”误当成未设置。空值才回退默认值。
+     */
+    private static function envInt(string $name, int $default): int
+    {
+        $raw = getenv($name);
+        if ($raw === false || trim($raw) === '') {
+            return $default;
+        }
+        return (int)$raw;
     }
 
     public function limits(): array
@@ -85,15 +101,19 @@ class Quota
     /**
      * 调用上游前检查预算：本次预计消耗 estimatedTokens。
      *
+     * limit <= 0 表示该维度不限；只有显式正数才会熔断。
+     *
      * @return array{ok: bool, error?: string}
      */
     public function checkBudget(string $ip, int $estimatedTokens = 0): array
     {
         $estimated = max(0, $estimatedTokens);
-        if ($this->tokensTodayIp($ip) + $estimated > $this->limit('tokens_ip_day', 150000)) {
+        $ipLimit = $this->limit('tokens_ip_day', 0);
+        if ($ipLimit > 0 && $this->tokensTodayIp($ip) + $estimated > $ipLimit) {
             return ['ok' => false, 'error' => 'IP_BUDGET_EXCEEDED'];
         }
-        if ($this->tokensTodayGlobal() + $estimated > $this->limit('tokens_global_day', 1500000)) {
+        $globalLimit = $this->limit('tokens_global_day', 0);
+        if ($globalLimit > 0 && $this->tokensTodayGlobal() + $estimated > $globalLimit) {
             return ['ok' => false, 'error' => 'BUDGET_EXHAUSTED'];
         }
         return ['ok' => true];

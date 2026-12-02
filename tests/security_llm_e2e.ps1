@@ -255,7 +255,26 @@ try {
     $r2 = CallApi $baseB 'POST' '/llm.php' $tokB $validBody
     Check '预算耗尽 -> 503' ($r2.Code -eq 503)
     Check '预算错误码 BUDGET_EXHAUSTED' ([string]$r2.Json.error -eq 'BUDGET_EXHAUSTED')
+    Check '预算提示明确是本地预算' ([string]$r2.Json.message -like '*本地全局日 token 预算*')
     Check '熔断后不再打上游' ((MockCount) -eq ($bBefore + 1))
+
+    Write-Output '=== 关闭日预算（server E：0 = 不限）==='
+    Set-Content -LiteralPath $usageFile -Value '1000000' -NoNewline
+    $null = StartApp 18095 @{
+        LIUYAO_MAX_TOKENS_PER_IP_DAY = '0'
+        LIUYAO_MAX_TOKENS_GLOBAL_DAY = '0'
+        LIUYAO_MAX_REQ_PER_SESSION   = '10'
+        LIUYAO_MAX_REQ_PER_HOUR_IP   = '50'
+    }
+    $baseE = 'http://127.0.0.1:18095'
+    WaitReady $baseE
+    $tokE = GetToken $baseE
+    $eBefore = MockCount
+    $r1 = CallApi $baseE 'POST' '/llm.php' $tokE $validBody
+    $r2 = CallApi $baseE 'POST' '/llm.php' $tokE $validBody
+    Check '关闭预算后首次调用 -> 200' ($r1.Code -eq 200)
+    Check '记录 1M usage 后第二次仍 -> 200' ($r2.Code -eq 200)
+    Check '关闭预算后请求都打到了上游' ((MockCount) -eq ($eBefore + 2))
 } finally {
     foreach ($p in $procs) {
         if ($p -and -not $p.HasExited) {
