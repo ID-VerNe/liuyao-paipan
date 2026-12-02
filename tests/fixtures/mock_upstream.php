@@ -9,6 +9,15 @@
 
 header('Content-Type: application/json; charset=utf-8');
 
+// MOCK_FAIL_FILE 里有 '1' 时返回 500，用来测“上游失败后预算要不要退回”
+$failFile = getenv('MOCK_FAIL_FILE');
+if (is_string($failFile) && $failFile !== '' && is_file($failFile)
+    && trim((string)file_get_contents($failFile)) === '1') {
+    http_response_code(500);
+    echo json_encode(['error' => ['message' => 'mock upstream failure']], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 $raw = file_get_contents('php://input');
 $body = json_decode($raw ?: '{}', true);
 

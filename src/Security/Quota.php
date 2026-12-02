@@ -99,7 +99,10 @@ class Quota
     }
 
     /**
-     * 调用上游前检查预算：本次预计消耗 estimatedTokens。
+     * 调用上游前的**只读**预检（保留给测试与诊断用）。
+     *
+     * 注意：它不是原子操作——并发时多个请求可能同时通过。真正防止超发的是
+     * `reserveBudget()`：在同一把锁里“检查 + 预留”。生产路径（`/llm.php`）已改用后者。
      *
      * limit <= 0 表示该维度不限；只有显式正数才会熔断。
      *
@@ -119,14 +122,130 @@ class Quota
         return ['ok' => true];
     }
 
+    /**
+     * 原子预留：在同一把锁里读完 IP 与全局计数，判断是否超预算，通过则把
+     * 预计消耗计入两个计数器。这样并发请求不会都看到“还没超”而一起放行。
+     *
+     * - 两个维度都是 0（不限）时不落盘、不加锁，返回 `active => false`；
+     * - 拿不到锁 / 写不了文件 → fail-closed（`STORAGE_UNAVAILABLE`）；
+     * - 计数文件损坏 → 视为已超预算（`tokensToday*()` 返回 PHP_INT_MAX）。
+     *
+     * @return array{ok: bool, error?: string, reservation?: array{ip: string, reserved: int, active: bool}}
+     */
+    public function reserveBudget(string $ip, int $estimatedTokens = 0): array
+    {
+        $estimated = max(0, $estimatedTokens);
+        $ipLimit = $this->limit('tokens_ip_day', 0);
+        $globalLimit = $this->limit('tokens_global_day', 0);
+        if ($ipLimit <= 0 && $globalLimit <= 0) {
+            return ['ok' => true, 'reservation' => ['ip' => $ip, 'reserved' => 0, 'active' => false]];
+        }
+
+        $lock = $this->acquireBudgetLock();
+        if ($lock === null) {
+            return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        }
+        try {
+            if ($ipLimit > 0 && $this->tokensTodayIp($ip) + $estimated > $ipLimit) {
+                return ['ok' => false, 'error' => 'IP_BUDGET_EXCEEDED'];
+            }
+            if ($globalLimit > 0 && $this->tokensTodayGlobal() + $estimated > $globalLimit) {
+                return ['ok' => false, 'error' => 'BUDGET_EXHAUSTED'];
+            }
+            if ($estimated > 0) {
+                if (!$this->adjustTokens($this->tokenFileForIp($ip), $estimated)
+                    || !$this->adjustTokens($this->file('global'), $estimated)) {
+                    return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+                }
+            }
+            return ['ok' => true, 'reservation' => ['ip' => $ip, 'reserved' => $estimated, 'active' => true]];
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * 结算：把“预留”换成“实际”。多出来的补记，用不完的退回。
+     * 请求失败时用 `settleReservation($reservation, 0)` 全退。
+     *
+     * @param array{ip?: string, reserved?: int, active?: bool} $reservation
+     */
+    public function settleReservation(array $reservation, int $actualTokens): void
+    {
+        $reserved = (int)($reservation['reserved'] ?? 0);
+        if ($reserved <= 0 || empty($reservation['active'])) {
+            return;
+        }
+        $ip = (string)($reservation['ip'] ?? '');
+        if ($ip === '') {
+            return;
+        }
+        $delta = max(0, $actualTokens) - $reserved;
+        if ($delta === 0) {
+            return;
+        }
+        $lock = $this->acquireBudgetLock();
+        if ($lock === null) {
+            error_log('liuyao: 预算结算拿不到锁，本次差额（' . $delta . '）未入账');
+            return;
+        }
+        try {
+            $this->adjustTokens($this->tokenFileForIp($ip), $delta);
+            $this->adjustTokens($this->file('global'), $delta);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
     /** 记录上游返回的真实 usage（按 IP 与全局分别累加） */
     public function recordTokens(string $ip, int $tokens): void
     {
         if ($tokens <= 0) {
             return;
         }
-        $this->bumpTokens($this->file('ip-' . hash('sha256', $ip)), $tokens);
+        $this->bumpTokens($this->tokenFileForIp($ip), $tokens);
         $this->bumpTokens($this->file('global'), $tokens);
+    }
+
+    private function tokenFileForIp(string $ip): string
+    {
+        return $this->file('ip-' . hash('sha256', $ip));
+    }
+
+    /** 预算操作专用锁：IP 与全局两个计数必须在同一临界区里判断+累加 */
+    private function acquireBudgetLock()
+    {
+        Storage::ensureDir($this->dir);
+        $lock = @fopen($this->dir . DIRECTORY_SEPARATOR . 'budget.lock', 'c');
+        if (!$lock) {
+            return null;
+        }
+        if (!flock($lock, LOCK_EX)) {
+            fclose($lock);
+            return null;
+        }
+        return $lock;
+    }
+
+    /** 计数增减（delta 可为负），跨日先归零，结果不低于 0 */
+    private function adjustTokens(string $file, int $delta): bool
+    {
+        $ok = Storage::updateJson($file, function (array $d) use ($delta, $file): array {
+            $day = date('Ymd');
+            if ((string)($d['day'] ?? '') !== $day) {
+                $d['day'] = $day;
+                $d['tokens'] = 0;
+            }
+            $d['tokens'] = max(0, (int)($d['tokens'] ?? 0) + $delta);
+            return $d;
+        }, true);
+        if ($ok === null) {
+            error_log('liuyao: 预算计数写入失败：' . basename($file));
+            return false;
+        }
+        return true;
     }
 
     private function consumeHourly(string $name, int $limit): array
