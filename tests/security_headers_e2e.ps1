@@ -5,7 +5,7 @@
   - 三个入口（api.php / llm.php / tools.php）都不再回 X-Powered-By（暴露 PHP 版本）；
   - GET /llm.php?action=health 只回 { hasKey }，不回 model / reasoning_effort / base_url；
   - /api.php 内部异常只回通用码，异常文案（如“爻值只能是 6/7/8/9”）不对外；
-  - /tools.php 内部异常同理（工具信封用 TOOL_FAILED + 通用文案）。
+  - /tools.php 未知异常同理（工具信封用 TOOL_FAILED + 通用文案）；已登记的可公开异常（NO_CHART / KB_NOT_BUILT 等）给安全码 + suggested。
 
   用法：pwsh -File tests/security_headers_e2e.ps1
 #>
@@ -138,13 +138,22 @@ try {
     Check '未检索过的引用被拒' ([string]$r.Json.error -eq 'REFERENCE_FORBIDDEN')
     Check '被拒时不带正文' (-not ($body -match '"text"'))
 
-    # 没有 case 就调 inspect_chart：一定会走到 dispatch 的 catch，验证 TOOL_FAILED 的通用文案
+    # 没有 case 就调 inspect_chart：走 PublicToolException::noChart，给可自纠正的安全码
     $r2 = Call 'POST' '/tools.php' $tok @{ tool = 'inspect_chart'; args = @{} }
     $body2 = [string]$r2.Raw
-    Check '内部异常仍返回 200 信封' ($r2.Code -eq 200)
-    Check '内部异常错误码 TOOL_FAILED' ([string]$r2.Json.error -eq 'TOOL_FAILED')
-    Check '内部异常文案固定为通用文案' ([string]$r2.Json.message -eq '工具执行失败')
+    Check '可公开异常仍返回 200 信封' ($r2.Code -eq 200)
+    Check '可公开异常错误码 NO_CHART' ([string]$r2.Json.error -eq 'NO_CHART')
+    Check 'NO_CHART 文案可公开且指向 cast_chart' ([string]$r2.Json.message -match '起卦')
+    Check 'NO_CHART 带 suggested' (@($r2.Json.suggested) -contains 'cast_chart')
+    Check 'NO_CHART 不可重试' ($r2.Json.retryable -eq $false)
     Check '不泄漏异常原文/类名/路径' (-not ($body2 -match 'Exception|src\\|src/|请先 cast_chart|知识库'))
+
+    # 知识库缺失 -> KB_NOT_BUILT，文案里不能出现命令或路径
+    $r3 = Call 'POST' '/tools.php' $tok @{ tool = 'search_references'; args = @{ query = '用神' } }
+    $body3 = [string]$r3.Raw
+    Check '知识库缺失错误码 KB_NOT_BUILT' ([string]$r3.Json.error -eq 'KB_NOT_BUILT')
+    Check 'KB_NOT_BUILT 不带 build 命令/路径' (-not ($body3 -match 'build-kb|\.mjs|/kb|src\\'))
+    Check 'KB_NOT_BUILT 带 suggested' (@($r3.Json.suggested) -contains 'lookup_rule')
 
     Write-Output ''
     if ($failures -gt 0) {
