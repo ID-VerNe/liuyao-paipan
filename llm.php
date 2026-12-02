@@ -114,7 +114,7 @@ if (!$valid['ok']) {
 }
 
 // 5) 预算熔断：先按输入长度估一个下限，再在实际 usage 回来时补记
-$estimate = (int)ceil(((int)($valid['chars'] ?? 0)) / 4) + 512;
+$estimate = (int)($valid['estimated_tokens'] ?? ((int)ceil(((int)($valid['chars'] ?? 0)) / 4) + 512));
 $budget = $guard->quota()->checkBudget($ip, $estimate);
 if (!$budget['ok']) {
     $error = (string)($budget['error'] ?? 'BUDGET_EXHAUSTED');

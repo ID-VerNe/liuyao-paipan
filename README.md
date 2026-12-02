@@ -178,7 +178,7 @@ return [
 ];
 ```
 
-`/llm.php` 的 `max_tokens`、`model`、`temperature` 由服务端决定，客户端传值会被忽略；接口只支持非流式（`stream:true` 返回 400）。`POST /llm.php` 与 `/tools.php` 需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。
+`/llm.php` 的 `max_tokens`、`model`、`temperature` 由服务端决定，客户端传值会被忽略；接口只支持非流式（`stream:true` 返回 400），输出上限可用 `LIUYAO_MAX_OUTPUT_TOKENS` 调整（默认 4096，硬顶 8192）。`POST /llm.php` 需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。
 
 环境变量：`LIUYAO_LLM_BASE`、`LIUYAO_LLM_MODEL`、`LIUYAO_LLM_KEY`、`LIUYAO_LLM_REASONING`、`LIUYAO_CONFIG_FILE`、`LIUYAO_CA_BUNDLE`。
 

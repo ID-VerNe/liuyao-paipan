@@ -17,6 +17,11 @@ $ErrorActionPreference = 'Stop'
 $tmp = Join-Path $env:TEMP ('liuyao-llm-e2e-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
+# 清理一小时前遗留的失败现场（不碰可能正在运行的其它实例）
+Get-ChildItem -Path $env:TEMP -Directory -Filter 'liuyao-llm-e2e-*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-1) } |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 $mockPort = 18090
 $mockBase = "http://127.0.0.1:$mockPort"
 $mockLog = Join-Path $tmp 'mock.log'
@@ -194,6 +199,14 @@ try {
     $r = CallApi $baseA 'POST' '/llm.php' $tokA @{ messages = 'not-an-array' }
     Check 'messages 非数组 -> 400' ($r.Code -eq 400)
 
+    $r = CallApi $baseA 'POST' '/llm.php' $tokA @{
+        messages     = @(@{ role = 'user'; content = 'hi' })
+        tools        = $tools
+        tool_choice  = 'required'
+    }
+    Check 'tool_choice=required -> 400' ($r.Code -eq 400)
+    Check 'tool_choice 错误码 BAD_TOOL_CHOICE' ([string]$r.Json.error -eq 'BAD_TOOL_CHOICE')
+
     $health = Invoke-WebRequest -Uri "$baseA/llm.php?action=health" -SkipHttpErrorCheck -TimeoutSec 10
     Check 'health 无令牌可访问' ($health.StatusCode -eq 200)
     Check 'health hasKey=true' (((($health.Content | ConvertFrom-Json).data).hasKey) -eq $true)
@@ -223,6 +236,12 @@ try {
     Check 'IP 小时前 2 次 -> 200' ($r1.Code -eq 200 -and $r2.Code -eq 200)
     Check '第 3 次 -> 429' ($r3.Code -eq 429)
     Check 'IP 限流错误码 RATE_LIMITED' ([string]$r3.Json.error -eq 'RATE_LIMITED')
+
+    # 换一个新会话令牌也绕不开按 IP 的限流
+    $tokD2 = GetToken $baseD
+    $r4 = CallApi $baseD 'POST' '/llm.php' $tokD2 $validBody
+    Check '换令牌后仍被 IP 限流' ($r4.Code -eq 429)
+    Check '换令牌错误码仍为 RATE_LIMITED' ([string]$r4.Json.error -eq 'RATE_LIMITED')
 
     Write-Output '=== 全局日预算熔断（server B：1500 token）==='
     Set-Content -LiteralPath $usageFile -Value '1000' -NoNewline
