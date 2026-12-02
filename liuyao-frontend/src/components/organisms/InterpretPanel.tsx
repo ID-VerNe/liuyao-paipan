@@ -369,7 +369,7 @@ export default function InterpretPanel({
         {running && !hasResult && (
           <div className="py-4 text-center text-sm text-text-muted">
             <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" aria-hidden="true" />
-            Agent 正在逐步探索…
+            正在解卦 · 已调用 {toolCalls} 次工具
           </div>
         )}
 
@@ -393,6 +393,11 @@ export default function InterpretPanel({
                   </a>
                 ))}
               </nav>
+            )}
+            {running && (
+              <p className="mb-2 text-center text-xs text-text-muted">
+                正在解卦 · 已调用 {toolCalls} 次工具
+              </p>
             )}
             <div className="mx-auto max-w-[42em]">
               <Markdown content={markdown} />
