@@ -31,7 +31,7 @@ export function readHistory(): HistoryEntry[] {
     if (!raw) return [];
     const list: unknown = JSON.parse(raw);
     if (!Array.isArray(list)) return [];
-    return list
+    const entries = list
       .filter((entry): entry is HistoryEntry => {
         if (!entry || typeof entry !== 'object') return false;
         const item = entry as Partial<HistoryEntry>;
@@ -41,6 +41,8 @@ export function readHistory(): HistoryEntry[] {
           && hasResult(item.result);
       })
       .slice(0, MAX_ENTRIES);
+    if (entries.length !== list.length) persist(entries);
+    return entries;
   } catch {
     return [];
   }

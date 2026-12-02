@@ -35,7 +35,7 @@ export default function Dialog({ open, title, onClose, children, footer }: Dialo
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="w-[min(92vw,42rem)] max-h-[85vh] overflow-hidden rounded-2xl border border-border bg-card p-0 text-text shadow-xl backdrop:bg-black/40"
+      className="m-auto w-[min(92vw,42rem)] max-h-[85vh] overflow-hidden rounded-2xl border border-border bg-card p-0 text-text shadow-xl backdrop:bg-black/40"
     >
       <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
         <h2 id={titleId} className="font-headline text-lg font-black tracking-wide text-primary">{title}</h2>

@@ -40,6 +40,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const [interpretMarkdown, setInterpretMarkdown] = useState('');
   const [interpretStatus, setInterpretStatus] = useState<InterpretStatus>('idle');
   const [dialog, setDialog] = useState<'history' | 'privacy' | 'glossary' | 'about' | null>(null);
+  const [restoreVersion, setRestoreVersion] = useState(0);
   const lastSavedRef = useRef('');
 
   // Fallback to mock data if the API fails and the user chooses to view an example.
@@ -139,7 +140,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     if (coins && coins.length === 6) {
       lines.push(`起卦记录：${coins.map((value, index) => `${['初', '二', '三', '四', '五', '上'][index]} ${valueLabel(value)}`).join('；')}`);
     }
-    lines.push(`链接：${window.location.href}`);
+    lines.push(`站点：${window.location.origin}`);
     const text = lines.join('\n');
 
     try {
@@ -183,6 +184,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setInterpretMarkdown('');
     setInterpretStatus('idle');
     setDialog(null);
+    setRestoreVersion((value) => value + 1);
     restore(entry.result, entry.coins);
   }, [restore]);
 
@@ -416,7 +418,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             ) : (
               <div id="ai" className="scroll-mt-24">
                 <InterpretPanel
-                  key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}`}
+                  key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}-${restoreVersion}`}
                   chart={effectiveResult}
                   question={lockedQuestion}
                   onEditQuestion={handleEditQuestion}
