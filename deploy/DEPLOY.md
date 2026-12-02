@@ -33,28 +33,30 @@
 
    产物：
    - `deploy/public_html/`：可直接上传的站点根目录
-   - `deploy/liuyao-agent-public_html.zip`：压缩包（包含 `.htaccess` 与 `agent-config.local.php`）
+   - `deploy/liuyao-agent-public_html.zip`：压缩包（**不含任何密钥配置**）
 
 3. 把 `public_html/` 里的**内容**上传到虚拟主机的站点根目录（通常是 `public_html/`）。不要上传成 `public_html/public_html/`。
 
-4. 包内包含 `agent-config.local.php`（API Key），不要提交到 git，也不要公开分享压缩包。
+4. 包内**没有** `agent-config.local.php`，只有模板 `agent-config.example.php`。密钥要在主机上单独放到 Web 根之外（见下一节），这样即使压缩包被转发也不会连带泄露 key。
 
-## 3. 配置 Key（推荐放在 Web 根目录之外）
+## 3. 配置 Key（必须放在 Web 根目录之外）
 
 `LlmProxy` 的查找顺序是：
 
-1. 环境变量 `LIUYAO_CONFIG_FILE`
+1. 环境变量 `LIUYAO_CONFIG_FILE`（推荐：主机面板里设，值写绝对路径）
 2. **Web 根目录的上一级** `agent-config.local.php`
-3. Web 根目录内的 `agent-config.local.php`
+3. Web 根目录内的 `agent-config.local.php`（兜底，不推荐）
 
 最稳妥的做法：
 
-- 把压缩包里的 `agent-config.local.php` 移到站点根目录的上一级，例如：
+- 上传后把 `agent-config.example.php` 复制成 `agent-config.local.php`，填好 `base_url` / `model` / `api_key`；
+- 放到站点根目录的上一级，例如：
   - 网站根：`/home/USER/public_html/`
   - 配置：`/home/USER/agent-config.local.php`
-- 确保这个文件不在浏览器可访问路径下；如果只能放在 Web 根目录，`.htaccess` 已配置拒绝访问，但上线后仍应验证直接访问返回 403/404。
+- 或放到任意不可通过 URL 访问的位置，并在主机面板设置 `LIUYAO_CONFIG_FILE=/home/USER/conf/liuyao.php`；
+- **不要再把 key 打进分享出去的压缩包**；如果历史上分享过带 key 的包，直接到网关轮换 key。
 
-注意：部分共享主机（例如 InfinityFree）通过 FTP 上传到站点根目录上一级时，文件可能不会出现在父目录列表中；此时不要假设父目录配置可用。若 `health` 的 `hasKey` 为 `false`，先把配置放回 Web 根目录，确认 `hasKey=true`，再用 `.htaccess` 保护并验证直接访问被拒绝。
+注意：部分共享主机（例如 InfinityFree）通过 FTP 上传到站点根目录上一级时，文件可能不会出现在父目录列表中；此时不要假设父目录配置可用。若 `health` 的 `hasKey` 为 `false`，先把配置放回 Web 根目录，确认 `hasKey=true`，再用 `.htaccess` 保护并验证直接访问被拒绝，之后尽快迁到根目录之外。
 
 配置内容：
 
@@ -65,7 +67,7 @@ return [
     'model' => 'coarena/gpt-6-luna',
     'api_key' => 'sk-...', // 只在服务端
     'reasoning_effort' => 'max',
-    'max_tokens' => 0, // 0 = 不限制输出
+    'max_tokens' => 0, // 0 = 用服务端默认上限（4096，硬顶 8192），不是"不限制"
 ];
 ```
 
@@ -75,7 +77,7 @@ return [
 
 - 关闭目录列表；
 - 拒绝直接访问 `certs/`、`kb/`、`src/`、`skills/`、`tests/`、`tools/`、`data/`、`liuyao-frontend/`、`.git/`、`.plan/`；
-- 拒绝直接访问 `agent-config.local.php`、所有 `*.md` 与旧 `agent.php`；
+- 拒绝直接访问任何 `agent-config*`（含 `.php`、`.bak`、`.old` 等变体）、所有 `*.md` 与旧 `agent.php`；
 - 加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`。
 
 包内 `index.php` 只做 `302 -> /index.html`，用于兼容仍然优先执行 `index.php` 的旧主机。
@@ -98,12 +100,13 @@ https://你的域名/agent.php           -> 404
 
 ```text
 GET  /api.php                     -> 返回一张排盘 JSON
-GET  /tools.php?action=stats      -> chunks / terms / php 版本
+GET  /api.php?action=session      -> 返回会话令牌（token / expires_at）
+GET  /tools.php?action=stats      -> 带 X-Liuyao-Token：chunks / terms / books 三个计数
 GET  /llm.php?action=health       -> model / reasoning_effort / hasKey=true
-POST /llm.php                     -> 一次最小 messages 请求，确认网关可达
+POST /llm.php                     -> 带令牌 + 一次最小 messages 请求，确认网关可达
 ```
 
-`/llm.php?action=health` 不应返回 `api_key`；`hasKey` 只能是布尔值。
+`/llm.php?action=health` 不应返回 `api_key`；`hasKey` 只能是布尔值。`/tools.php` 与 `/llm.php` 的所有请求都要带 `X-Liuyao-Token`（前端会自动换取并带上）。
 
 如果 `health` 返回 `hasKey=false`，优先检查配置文件位置和 PHP 进程是否有读权限。
 
@@ -138,9 +141,9 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
   └─ 本地 save_draft / ask_user 只改浏览器里的 case
 ```
 
-- `tools.php` 与 `llm.php` 都是**无状态**的；case 由浏览器持有。
-- `llm.php` 按 IP 每小时 120 次限流；如果多人共用或测试频繁，可调整 `llm.php` 中的阈值。
-- `llm.php` 的 `set_time_limit(0)` 在共享主机上可能被面板限制；如果单次请求被 30/60 秒切断，需要把面板的超时时间调高。
+- `tools.php` 与 `llm.php` 都是**无状态**的；case 由浏览器持有（只有"检索过哪些参考片段"记在服务端会话里）。
+- 限额都走环境变量：`LIUYAO_MAX_REQ_PER_SESSION`（默认 40）、`LIUYAO_MAX_REQ_PER_HOUR_IP`（默认 60）、`LIUYAO_MAX_TOKENS_PER_IP_DAY`（默认 150000）、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`（默认 1500000）、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）。
+- `llm.php` 的 `set_time_limit(240)` 在共享主机上可能被面板限制；如果单次请求被 30/60 秒切断，需要把面板的超时时间调高。
 
 ## 8. 已排除的旧文件
 
@@ -152,9 +155,10 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
 
 - [ ] 首页能打开，排盘正常
 - [ ] `/llm.php?action=health` 返回 `hasKey=true`
-- [ ] `/tools.php?action=stats` 返回 KB 统计
+- [ ] `/tools.php?action=stats` 带令牌返回 KB 计数（无令牌返回 401）
 - [ ] 问一次「今晚几点出门跑步比较合适」，能看到 tool trace
 - [ ] trace 里出现 `search_references`，最终稿「依据」有 `[S#]`
 - [ ] `audit_draft` 通过后才出现 `submit_report`
 - [ ] 直接访问 `kb/`、`src/`、`certs/`、`agent-config.local.php` 都是 404
+- [ ] 站点根目录里**没有** `agent-config.local.php`（key 在根目录之外或走 `LIUYAO_CONFIG_FILE`）
 - [ ] 刷新页面后不会把 API Key 写进 localStorage / sessionStorage / URL

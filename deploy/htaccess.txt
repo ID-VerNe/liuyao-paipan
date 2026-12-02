@@ -10,7 +10,7 @@ DirectoryIndex index.html
   # 运行时源码 / 语料 / 证书 / 开发文件不对外暴露
   RewriteRule ^(certs|kb|src|skills|tests|tools|data|liuyao-frontend)(/|$) - [R=404,L,NC]
   RewriteRule ^\.(git|plan)(/|$) - [R=404,L,NC]
-  RewriteRule ^(agent-config\.local\.php|README\.md|composer\.json|composer\.lock|package\.json|pnpm-lock\.yaml)$ - [R=404,L,NC]
+  RewriteRule ^(agent-config[^/]*|README\.md|composer\.json|composer\.lock|package\.json|pnpm-lock\.yaml)$ - [R=404,L,NC]
   RewriteRule ^agent\.php$ - [R=404,L,NC]
   RewriteRule \.md$ - [R=404,L,NC]
 </IfModule>
@@ -20,7 +20,7 @@ DirectoryIndex index.html
   RedirectMatch 404 ^/(certs|kb|src|skills|tests|tools|data|liuyao-frontend|\.git|\.plan)(/|$)
 </IfModule>
 
-<FilesMatch "^(agent-config\.local\.php|README\.md|composer\.(json|lock)|package\.json|pnpm-lock\.yaml)$">
+<FilesMatch "^(agent-config[^/]*|README\.md|composer\.(json|lock)|package\.json|pnpm-lock\.yaml)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
