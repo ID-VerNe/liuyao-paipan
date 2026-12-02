@@ -28,7 +28,8 @@ class KnowledgeBase
         $chunksFile = $dir . '/chunks.json';
         $indexFile = $dir . '/index.json';
         if (!is_file($chunksFile) || !is_file($indexFile)) {
-            throw new \RuntimeException('知识库尚未构建，请先运行: node tools/build-kb.mjs');
+            // 原本文案带命令与文件名，只能进日志；信封用安全码 KB_NOT_BUILT
+            throw PublicToolException::kbNotBuilt('kb index missing under root');
         }
         $this->chunks = json_decode(file_get_contents($chunksFile), true) ?: [];
         $this->index = json_decode(file_get_contents($indexFile), true) ?: [];

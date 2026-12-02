@@ -118,7 +118,7 @@ LLM 决定下一步
 
 `POST /tools.php`，Body `{tool, args, case}`，返回 `{ok, summary, data, refs, next, warnings}`。
 
-`POST /tools.php` 与 `GET /tools.php?action=stats` 都需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。`read_reference` 只能展开本会话 `search_references` 检索到过的片段，其余返回 `REFERENCE_FORBIDDEN`；`stats` 只回 `chunks/terms/books` 三个计数。限额：`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）、`LIUYAO_MAX_TOOL_PAYLOAD_BYTES`（默认 2MB）。
+`POST /tools.php` 与 `GET /tools.php?action=stats` 都需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。`read_reference` 只能展开本会话 `search_references` 检索到过的片段，其余返回 `REFERENCE_FORBIDDEN`；`stats` 只回 `chunks/terms/books` 三个计数。工具失败分两类：已登记的“可公开异常”（`NO_CHART`、`INVALID_COINS`、`KB_NOT_BUILT`、`BAD_SECTION`、`BAD_REFERENCE`、`REFERENCE_FORBIDDEN`、`REFERENCE_NOT_FOUND`）会带安全文案、`retryable` 和 `suggested`，模型可据此纠正；未登记的异常统一 `TOOL_FAILED` + 通用文案，细节只进服务端日志。限额：`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）、`LIUYAO_MAX_TOOL_PAYLOAD_BYTES`（默认 2MB）。
 
 | 工具 | 作用 |
 |---|---|

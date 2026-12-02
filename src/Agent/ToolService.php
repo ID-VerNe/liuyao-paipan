@@ -61,10 +61,14 @@ class ToolService
                 'submit_report' => $this->submitReport($args),
                 default => $this->error('UNKNOWN_TOOL', '未知工具：' . $tool),
             };
+        } catch (PublicToolException $e) {
+            // 已登记的错误：安全码 + 安全文案 + 是否可重试 + 下一步建议，模型据此自我纠正
+            error_log('liuyao tool ' . $tool . ' public-err ' . $e->errorCode . ': ' . $e->getMessage());
+            return $this->error($e->errorCode, $e->safeMessage, $e->suggested, $e->retryable);
         } catch (\Throwable $e) {
-            // 异常文案可能带文件路径 / 内部实现，只进日志，信封给通用码
+            // 未登记的异常文案可能带文件路径 / 内部实现，只进日志，信封给通用码
             error_log('liuyao tool ' . $tool . ': ' . $e->getMessage());
-            return $this->error('TOOL_FAILED', '工具执行失败');
+            return $this->error('TOOL_FAILED', '工具执行失败', [], true);
         }
     }
 
@@ -80,19 +84,20 @@ class ToolService
         ];
     }
 
-    private function error(string $code, string $message, array $suggested = []): array
+    private function error(string $code, string $message, array $suggested = [], bool $retryable = false): array
     {
         return [
             'ok' => false,
             'error' => $code,
             'message' => $message,
+            'retryable' => $retryable,
             'suggested' => $suggested,
         ];
     }
 
     private function requireChart(): array
     {
-        if (!$this->chart) throw new \RuntimeException('当前 case 没有排盘结果，请先 cast_chart');
+        if (!$this->chart) throw PublicToolException::noChart('no chart in case');
         return $this->chart;
     }
 
@@ -262,7 +267,7 @@ class ToolService
     {
         $expression = trim((string)($args['expression'] ?? ''));
         if ($expression === '') {
-            return $this->error('DATE_EMPTY', '请提供要换算的日期表达，例如“明天”“12月3日”“2026-12-03”“下周三”');
+            return $this->error('DATE_EMPTY', '请提供要换算的日期表达，例如“明天”“12月3日”“2026-12-03”“下周三”', ['resolve_date']);
         }
         $basis = (string)($args['basis'] ?? 'chart');
         $resolved = DateResolver::resolve(
@@ -273,7 +278,8 @@ class ToolService
         if (empty($resolved['ok'])) {
             return $this->error(
                 (string)($resolved['error'] ?? 'DATE_NOT_RESOLVED'),
-                (string)($resolved['message'] ?? '无法识别日期表达式')
+                (string)($resolved['message'] ?? '无法识别日期表达式'),
+                ['resolve_date']
             );
         }
 
@@ -350,7 +356,7 @@ class ToolService
         if ($section !== 'all') {
             $allowed = ['yongshen', 'wangshuai', 'dongbian', 'special', 'target_dates', 'yingqi', 'lines', 'hours', 'assists'];
             if (!in_array($section, $allowed, true)) {
-                return $this->error('BAD_SECTION', 'get_facts 只支持 all/' . implode('/', $allowed));
+                return $this->error('BAD_SECTION', 'get_facts 只支持 all/' . implode('/', $allowed), ['get_facts']);
             }
             $data = [$section => $base[$section] ?? null, 'chart_id' => $base['chart_id']];
             if ($includeHours && $section === 'yingqi') {
@@ -441,13 +447,13 @@ class ToolService
     private function readReference(array $args): array
     {
         $id = (int)($args['chunk_id'] ?? $args['id'] ?? -1);
-        if ($id < 0) return $this->error('BAD_REFERENCE', '需要 chunk_id');
+        if ($id < 0) return $this->error('BAD_REFERENCE', '需要 chunk_id', ['search_references']);
         // 只放行本会话检索到过的片段：否则可以拿 id 遍历整本书（枚举存在性 + 抓正文）
         if ($this->canReadRef !== null && !($this->canReadRef)($id)) {
-            return $this->error('REFERENCE_FORBIDDEN', '该片段不在本会话的检索结果内，请先 search_references');
+            return $this->error('REFERENCE_FORBIDDEN', '该片段不在本会话的检索结果内，请先 search_references', ['search_references']);
         }
         $c = (new KnowledgeBase($this->root))->getChunk($id);
-        if (!$c) return $this->error('REFERENCE_NOT_FOUND', '片段不存在：' . $id);
+        if (!$c) return $this->error('REFERENCE_NOT_FOUND', '没有这个片段，请先检索', ['search_references']);
         return $this->envelope(
             '《' . $c['book'] . '》' . ($c['section'] ? '·' . $c['section'] : ''),
             ['reference' => $c],
@@ -459,7 +465,7 @@ class ToolService
     private function auditDraft(array $args): array
     {
         $draft = trim((string)($args['draft'] ?? ''));
-        if ($draft === '') return $this->error('EMPTY_DRAFT', '没有可复核的稿子');
+        if ($draft === '') return $this->error('EMPTY_DRAFT', '没有可复核的稿子', ['save_draft']);
         $evidence = $args['evidence'] ?? [];
         if (!is_array($evidence)) $evidence = [];
         $audit = (new DraftAudit($this->requireChart(), $this->question, $this->resolveCategory(), $this->gender))->audit($draft, $evidence);
@@ -476,7 +482,7 @@ class ToolService
     private function submitReport(array $args): array
     {
         $draft = trim((string)($args['draft'] ?? ''));
-        if ($draft === '') return $this->error('EMPTY_DRAFT', '没有可提交的稿子');
+        if ($draft === '') return $this->error('EMPTY_DRAFT', '没有可提交的稿子', ['save_draft']);
         $evidence = $args['evidence'] ?? [];
         if (!is_array($evidence)) $evidence = [];
         $audit = (new DraftAudit($this->requireChart(), $this->question, $this->resolveCategory(), $this->gender))->audit($draft, $evidence);

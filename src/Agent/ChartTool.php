@@ -30,12 +30,12 @@ class ChartTool
     public static function cast(array $coins): array
     {
         if (count($coins) !== 6) {
-            throw new \InvalidArgumentException('需要 6 个爻值');
+            throw PublicToolException::invalidCoins('coins count=' . count($coins));
         }
         $coins = array_map('intval', $coins);
         foreach ($coins as $c) {
             if (!in_array($c, [6, 7, 8, 9], true)) {
-                throw new \InvalidArgumentException('爻值只能是 6/7/8/9');
+                throw PublicToolException::invalidCoins('coins value out of 6/7/8/9');
             }
         }
 

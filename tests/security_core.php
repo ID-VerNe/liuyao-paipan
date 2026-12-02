@@ -12,6 +12,8 @@ putenv('LIUYAO_SEC_DIR=' . $secRoot);
 
 require_once __DIR__ . '/../autoloader.php';
 
+use LiuYao\Agent\ChartTool;
+use LiuYao\Agent\PublicToolException;
 use LiuYao\Agent\ToolService;
 use LiuYao\Security\LlmRequestValidator;
 use LiuYao\Security\Quota;
@@ -415,15 +417,41 @@ eq(true, $gated->dispatch('read_reference', ['chunk_id' => 1])['ok'] ?? null, '�
 eq('REFERENCE_FORBIDDEN', $gated->dispatch('read_reference', ['chunk_id' => 999])['error'] ?? '', '不存在的 id 同样报禁止（不泄露存在性）');
 eq('BAD_REFERENCE', $gated->dispatch('read_reference', [])['error'] ?? '', '缺 chunk_id 报 BAD_REFERENCE');
 
-// 内部异常只给通用文案：root 下没有知识库索引，read_reference 抛出的原文不能进信封
+// 知识库缺失属于“可公开异常”：给 KB_NOT_BUILT，但文案里不能出现命令 / 文件名 / 路径
 $emptyRoot = sys_get_temp_dir() . '/liuyao-no-kb-' . bin2hex(random_bytes(4));
 @mkdir($emptyRoot, 0777, true);
 $brokenService = new ToolService([], $emptyRoot);
 $broken = $brokenService->dispatch('read_reference', ['chunk_id' => 1]);
-eq('TOOL_FAILED', $broken['error'] ?? '', '内部异常回 TOOL_FAILED');
-eq('工具执行失败', $broken['message'] ?? '', '异常信封只用通用文案');
-ok(!preg_match('/Exception|\.php|liuyao-no-kb/', json_encode($broken, JSON_UNESCAPED_UNICODE) ?: ''), '信封不含类名/路径');
+eq('KB_NOT_BUILT', $broken['error'] ?? '', '知识库缺失回可公开的 KB_NOT_BUILT');
+ok(!isset($broken['data']['reference']['text']), '知识库缺失不返回正文');
+eq(false, $broken['retryable'] ?? null, 'KB_NOT_BUILT 不可重试');
+ok(in_array('lookup_rule', $broken['suggested'] ?? [], true), 'KB_NOT_BUILT 建议改查基础规则');
+ok(!preg_match('/Exception|\.php|build-kb|\.mjs|\/kb|liuyao-no-kb/', json_encode($broken, JSON_UNESCAPED_UNICODE) ?: ''), '信封不含类名/命令/路径');
 @rmdir($emptyRoot);
+
+// ---------------------------------------------------------------- 可公开异常目录
+echo "[可公开异常目录]\n";
+$noChart = (new ToolService([]))->dispatch('inspect_chart', []);
+eq('NO_CHART', $noChart['error'] ?? '', '没有排盘回 NO_CHART');
+eq(false, $noChart['retryable'] ?? null, 'NO_CHART 不可重试（必须先起卦）');
+ok(in_array('cast_chart', $noChart['suggested'] ?? [], true), 'NO_CHART 建议先 cast_chart');
+ok(!preg_match('/Exception|\.php|RuntimeException/', json_encode($noChart, JSON_UNESCAPED_UNICODE) ?: ''), 'NO_CHART 信封不含类名/路径');
+
+$badCoins = (new ToolService([]))->dispatch('cast_chart', ['coins' => [1, 2, 3, 4, 5, 6]]);
+eq('INVALID_COINS', $badCoins['error'] ?? '', '非法爻值回 INVALID_COINS');
+eq(false, $badCoins['retryable'] ?? null, 'INVALID_COINS 不可重试');
+ok(in_array('cast_chart', $badCoins['suggested'] ?? [], true), 'INVALID_COINS 建议重新起卦');
+
+$chart = ChartTool::cast([7, 8, 9, 6, 7, 8]);
+$badSection = (new ToolService(['chart' => $chart], __DIR__ . '/fixtures'))->dispatch('get_facts', ['section' => 'nope']);
+eq('BAD_SECTION', $badSection['error'] ?? '', '非法分区回 BAD_SECTION');
+ok(in_array('get_facts', $badSection['suggested'] ?? [], true), 'BAD_SECTION 建议重取');
+
+// 未知异常仍然只能拿到通用码，不能把原文/类名塞回信封
+$unknown = new PublicToolException('SOMETHING_NEW', 'internal detail that must not leak: /var/www/secret', ['evil_tool']);
+eq('TOOL_FAILED', $unknown->errorCode, '未登记的错误码降级成 TOOL_FAILED');
+ok(!str_contains($unknown->safeMessage, 'internal detail'), '未登记错误的安全文案不回内部细节');
+eq([], $unknown->suggested, '未登记错误不采用调用方给的 suggested');
 
 // ---------------------------------------------------------------- Done
 echo "========================================\n";
