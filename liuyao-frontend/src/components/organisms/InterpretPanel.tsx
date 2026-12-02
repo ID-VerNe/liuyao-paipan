@@ -4,7 +4,7 @@ import type { AgentTraceItem } from '../../types/agent';
 import { useAgent } from '../../hooks/useAgent';
 import Markdown from '../atoms/Markdown';
 
-const CATEGORIES = ['财运', '事业', '感情', '婚姻', '疾病', '出行', '行人', '失物', '官讼', '考试', '谋事', '其他'] as const;
+const GENDERS = ['未指定', '男', '女'] as const;
 
 function stringify(value: unknown): string {
   try {
@@ -70,7 +70,6 @@ export interface InterpretPanelProps {
 }
 
 export default function InterpretPanel({ chart, question, onQuestionChange, onMarkdownChange }: InterpretPanelProps) {
-  const [category, setCategory] = useState<string>('其他');
   const [gender, setGender] = useState('未指定');
   const [copied, setCopied] = useState(false);
   const { meta, trace, snippets, markdown, status, audit, pendingQuestion, error, start, stop } = useAgent();
@@ -86,10 +85,8 @@ export default function InterpretPanel({ chart, question, onQuestionChange, onMa
     const q = params.get('q')?.trim();
     if (!q) return;
     autoRan.current = true;
-    const cat = params.get('category') || '其他';
     onQuestionChange(q);
-    setCategory(cat);
-    void start({ chart, question: q, category: cat, gender: '未指定' });
+    void start({ chart, question: q, category: 'auto', gender: '未指定' });
   }, [chart, start, onQuestionChange]);
 
   const running = status === 'running';
@@ -102,8 +99,8 @@ export default function InterpretPanel({ chart, question, onQuestionChange, onMa
     }
     const q = question.trim();
     if (!q) return;
-    void start({ chart, question: q, category, gender });
-  }, [running, stop, question, chart, category, gender, start]);
+    void start({ chart, question: q, category: 'auto', gender });
+  }, [running, stop, question, chart, gender, start]);
 
   const handleCopy = useCallback(() => {
     if (!markdown) return;
@@ -155,38 +152,23 @@ export default function InterpretPanel({ chart, question, onQuestionChange, onMa
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCategory(c)}
-              className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
-                category === c
-                  ? 'bg-primary text-white border-primary'
-                  : 'border-border text-text/70 hover:border-primary hover:text-primary'
-              }`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
+        <p className="text-[11px] text-text/50">事项类别由 Agent 根据问题判断，无需手动选择；判断结果会显示在轨迹里。</p>
 
-        {(category === '感情' || category === '婚姻') && (
-          <div className="flex items-center gap-3 text-xs text-text/70">
-            <span>求测人</span>
-            <select
-              value={gender}
-              onChange={(e) => setGender(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-border bg-background/60"
-            >
-              <option value="未指定">未指定（以应爻看对方）</option>
-              <option value="男">男</option>
-              <option value="女">女</option>
-            </select>
-            <span className="opacity-60">男测妻财、女测官鬼</span>
-          </div>
-        )}
+        <div className="flex items-center gap-3 text-xs text-text/70">
+          <span>求测人（可选）</span>
+          <select
+            value={gender}
+            onChange={(e) => setGender(e.target.value)}
+            className="px-2 py-1 rounded-lg border border-border bg-background/60"
+          >
+            {GENDERS.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </select>
+          <span className="opacity-60">感情/婚姻类可填；不确定就留空</span>
+        </div>
 
         <div className="flex items-center gap-4 flex-wrap">
           <button

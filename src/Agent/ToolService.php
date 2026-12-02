@@ -44,6 +44,8 @@ class ToolService
                 'classify_question' => $this->classifyQuestion($args),
                 'cast_chart' => $this->castChart($args),
                 'inspect_chart' => $this->inspectChart($args),
+                'get_current_time' => $this->getCurrentTime($args),
+                'resolve_date' => $this->resolveDate($args),
                 'resolve_yongshen' => $this->resolveYongshen($args),
                 'get_facts' => $this->getFacts($args),
                 'lookup_rule' => $this->lookupRule($args),
@@ -89,12 +91,24 @@ class ToolService
     private function facts(?string $question = null, ?string $category = null): array
     {
         $chart = $this->requireChart();
+        $question = $question ?? $this->question;
+        $category = $this->resolveCategory($question, $category);
         return (new ChartFacts(
             $chart,
-            $question ?? $this->question,
-            $category ?? $this->category,
+            $question,
+            $category,
             $this->gender
         ))->build();
+    }
+
+    private function resolveCategory(?string $question = null, ?string $category = null): string
+    {
+        $category = $category ?? $this->category;
+        if ($category !== '' && $category !== 'auto' && $category !== '自动') {
+            return $category;
+        }
+        $classified = $this->classifyQuestion(['question' => $question ?? $this->question]);
+        return (string)($classified['data']['category'] ?? '其他');
     }
 
     private function classifyQuestion(array $args): array
@@ -112,6 +126,7 @@ class ToolService
             '官讼' => ['官司', '诉讼', '法律', '纠纷', '律师', '起诉', '仲裁'],
             '考试' => ['考试', '成绩', '证书', '分数', '录取', '答辩', '资格证'],
             '谋事' => ['合作', '谋事', '谈判', '签约', '合伙', '能不能成', '推进'],
+            '饮食' => ['吃', '喝', '餐', '自助', '美食', '饮食', '口味', '火锅', '烧烤', '猪杂'],
         ];
         $scores = [];
         $q = mb_strtolower($question, 'UTF-8');
@@ -143,6 +158,7 @@ class ToolService
         elseif (preg_match('/本周|这周/u', $question)) $timeScope = '本周';
         elseif (preg_match('/本月|这个月/u', $question)) $timeScope = '本月';
         elseif (preg_match('/近期|最近/u', $question)) $timeScope = '近期';
+        elseif (preg_match('/\d{4}\s*[年\/\-]\s*\d{1,2}\s*[月\/\-]\s*\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*[日号]?/u', $question)) $timeScope = '指定日期';
 
         $relation = '自占';
         // “其他”里也有“他”字，不能把页面初选的“其他”误判成代占。
@@ -198,6 +214,67 @@ class ToolService
             ['chart_id' => ChartTool::hash($chart), 'chart' => ChartTool::summary($chart)],
             [],
             ['resolve_yongshen', 'get_facts']
+        );
+    }
+
+    private function getCurrentTime(array $args): array
+    {
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('Asia/Shanghai'));
+        $nowResolved = DateResolver::resolve('现在', '', 'now');
+        $chartTime = (string)($this->chart['time'] ?? '');
+        $chartResolved = $chartTime !== ''
+            ? DateResolver::resolve('今天', $chartTime, 'chart')
+            : ['ok' => false];
+        $chartGanzhi = '';
+        if ($this->chart && preg_match('/([甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥])日/u', (string)($this->chart['ganzhi'] ?? ''), $m)) {
+            $chartGanzhi = $m[1];
+        }
+
+        return $this->envelope(
+            '当前时间：' . $now->format('Y-m-d H:i:s') . '（' . ($nowResolved['weekday'] ?? '') . '）',
+            [
+                'now' => [
+                    'iso' => $now->format('Y-m-d H:i:s'),
+                    'weekday' => $nowResolved['weekday'] ?? '',
+                    'day_ganzhi' => $nowResolved['day_ganzhi'] ?? '',
+                    'day_zhi' => $nowResolved['day_zhi'] ?? '',
+                ],
+                'chart_time' => $chartTime,
+                'chart_solar' => $chartResolved['solar'] ?? '',
+                'chart_weekday' => $chartResolved['weekday'] ?? '',
+                'chart_day_ganzhi' => $chartGanzhi,
+                'timezone' => 'Asia/Shanghai',
+            ],
+            [],
+            ['resolve_date']
+        );
+    }
+
+    private function resolveDate(array $args): array
+    {
+        $expression = trim((string)($args['expression'] ?? ''));
+        if ($expression === '') {
+            return $this->error('DATE_EMPTY', '请提供要换算的日期表达，例如“明天”“12月3日”“2026-12-03”“下周三”');
+        }
+        $basis = (string)($args['basis'] ?? 'chart');
+        $resolved = DateResolver::resolve(
+            $expression,
+            (string)($this->chart['time'] ?? ''),
+            $basis
+        );
+        if (empty($resolved['ok'])) {
+            return $this->error(
+                (string)($resolved['error'] ?? 'DATE_NOT_RESOLVED'),
+                (string)($resolved['message'] ?? '无法识别日期表达式')
+            );
+        }
+
+        return $this->envelope(
+            '日期：' . $resolved['label'] . ' → ' . $resolved['solar']
+                . '（' . $resolved['day_ganzhi'] . '日，' . $resolved['weekday'] . '）',
+            $resolved,
+            [],
+            ['get_facts']
         );
     }
 
@@ -373,7 +450,7 @@ class ToolService
         if ($draft === '') return $this->error('EMPTY_DRAFT', '没有可复核的稿子');
         $evidence = $args['evidence'] ?? [];
         if (!is_array($evidence)) $evidence = [];
-        $audit = (new DraftAudit($this->requireChart(), $this->question, $this->category, $this->gender))->audit($draft, $evidence);
+        $audit = (new DraftAudit($this->requireChart(), $this->question, $this->resolveCategory(), $this->gender))->audit($draft, $evidence);
         return [
             'ok' => (bool)$audit['ok'],
             'summary' => $audit['ok'] ? '复核通过' : '复核发现 ' . count(array_filter($audit['issues'], fn($i) => ($i['severity'] ?? 'error') === 'error')) . ' 个必须修正的问题',
@@ -390,7 +467,7 @@ class ToolService
         if ($draft === '') return $this->error('EMPTY_DRAFT', '没有可提交的稿子');
         $evidence = $args['evidence'] ?? [];
         if (!is_array($evidence)) $evidence = [];
-        $audit = (new DraftAudit($this->requireChart(), $this->question, $this->category, $this->gender))->audit($draft, $evidence);
+        $audit = (new DraftAudit($this->requireChart(), $this->question, $this->resolveCategory(), $this->gender))->audit($draft, $evidence);
         if (!$audit['ok']) {
             return [
                 'ok' => false,

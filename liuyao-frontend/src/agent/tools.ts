@@ -29,12 +29,40 @@ export const AGENT_TOOLS: readonly AgentToolSchema[] = [
     type: 'function',
     function: {
       name: 'classify_question',
-      description: '判断所问事项类别、时间范围、自占/代占。类别不明时先调用。',
+      description: '参考分类：按关键词给出类别、时间范围、自占/代占。最终类别由你判断，不要把选分类推给用户。',
       parameters: {
         type: 'object',
         properties: {
           question: { type: 'string', description: '用户原问题' },
         },
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_current_time',
+      description: '查询服务器当前时间，以及当前卦的起卦时间、流日干支（北京时间）。不要凭记忆猜日期。',
+      parameters: noArgs,
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'resolve_date',
+      description: '把“明天/后天/12月3日/2026-12-03/下周三”等日期表达换算成公历日期与流日干支；不要自己推算。',
+      parameters: {
+        type: 'object',
+        properties: {
+          expression: { type: 'string', description: '用户原话中的日期表达，如“明天”“12月3日”' },
+          basis: {
+            type: 'string',
+            enum: ['chart', 'now'],
+            description: '以起卦时间为基准（默认）或以当前真实时间为基准',
+          },
+        },
+        required: ['expression'],
         additionalProperties: false,
       },
     },
@@ -92,7 +120,7 @@ export const AGENT_TOOLS: readonly AgentToolSchema[] = [
         properties: {
           section: {
             type: 'string',
-            enum: ['all', 'yongshen', 'wangshuai', 'dongbian', 'special', 'yingqi', 'lines', 'hours', 'assists'],
+            enum: ['all', 'yongshen', 'wangshuai', 'dongbian', 'special', 'target_dates', 'yingqi', 'lines', 'hours', 'assists'],
           },
           include_hours: { type: 'boolean', description: 'yingqi 时附带十二时辰生克候选' },
           question: { type: 'string' },
@@ -301,6 +329,10 @@ export async function executeTool(
       section: s.section,
       text: s.text,
     }));
+  }
+
+  if ((name === 'get_facts' || name === 'resolve_yongshen') && typeof args.category === 'string' && args.category.trim()) {
+    agentCase.category = args.category.trim();
   }
 
   const result = await postTool(name, args, agentCase, signal);

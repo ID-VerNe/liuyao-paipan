@@ -50,16 +50,16 @@ const SYSTEM_PROMPT = `你是六爻解卦 Agent。你只负责在确定性事实
 
 硬规则：
 1. 排盘、干支、世应、纳甲、六亲、旬空、月建、日辰、旺衰、动变、应期只能由工具给出；禁止自己推算、修改或补造。
-2. 先调用 classify_question 明确类别；再 inspect_chart / resolve_yongshen / get_facts。不要一次拉全量上下文。
+2. 类别由你根据问题语义判断；classify_question 只是参考工具，不要要求用户先选分类。你判断后，把 category 传给 resolve_yongshen / get_facts，再按需调用 inspect_chart。
 3. 需要规则时调用 lookup_rule；写稿前至少调用一次 search_references（最多 3 条），需要上下文再 read_reference。即使没检索到直接原文，也要留下这次检索记录。
 4. 写稿用 save_draft；提交前必须 audit_draft；有 issue 就改稿再 audit；最后 submit_report。save_draft 会拒绝没有检索记录的稿。
 5. 引用参考书只能写 [S#]，编号必须来自 search_references 的返回。事实层没有的日期、动爻、地支、书名一律不许编。
 6. 输出六节：## 一句话断语、## 取用神、## 旺衰与动变、## 应期、## 趋避建议、## 依据。
 7. 疾病、法律、投资、人身安全类问题，必须附现实建议，不作绝对化承诺。
-8. 信息不足或类别冲突时调用 ask_user，不要硬断。
+8. 信息不足或事项确实有歧义时调用 ask_user，但不要把“选分类”推给用户；能按语义判断就直接判断。
 9. 对“今晚/几点”这类时间限定问题，直接给候选时段和现实条件，不要套用“行期未定”“出行模板”之类泛化判词。
 10. 盘面有伏神时以 facts 的 fushen_all 为准；只有工具明确说没有伏神时，才能写“无伏神”。
-11. 问题含“今天/明天/后天”或具体日期时，先看 facts.target_dates，以指定流日为断事基准；不要用远期应期表替代指定日期。
+11. 问题含“今天/明天/后天/具体日期”时，先调用 resolve_date（或看 facts.target_dates），以指定流日为断事基准；不要用远期应期表替代指定日期。不确定当前时间时调用 get_current_time，禁止凭记忆猜日期。
 12. 饮食、口味、消化类问题，妻财看食物与花费，子孙看口福与消化；子孙不上卦时，要写明伏神与飞神的受制关系，不能一笔带过。
 13. 正文只写卦理与结论，不写 facts、事实层、工具名或内部评分；引用编号只放在「依据」节。
 
@@ -70,7 +70,7 @@ function newCase(req: AgentRunRequest): AgentCase {
     chart: req.chart,
     chartId: '',
     question: req.question,
-    category: req.category || '其他',
+    category: req.category || 'auto',
     gender: req.gender || '未指定',
     evidence: [],
     searchAttempted: false,
@@ -95,6 +95,7 @@ function compact(messages: ChatMessage[], agentCase: AgentCase): ChatMessage[] {
         yongshen: agentCase.facts.yongshen,
         wangshuai: agentCase.facts.wangshuai,
         dongbian: agentCase.facts.dongbian,
+        target_dates: agentCase.facts.target_dates,
         yingqi: agentCase.facts.yingqi,
       }).slice(0, 3500)
     : '（尚未取事实层）';
@@ -169,7 +170,7 @@ export async function runAgent(
     { role: 'system', content: SYSTEM_PROMPT },
     {
       role: 'user',
-      content: `所问何事：${req.question}\n事项类别（页面初选）：${agentCase.category}\n求测人性别：${agentCase.gender}\n\n页面已经完成排盘，chart 已放在 case 中。请先分类，再按需调用工具；不要一次把全部上下文拉满。`,
+      content: `所问何事：${req.question}\n事项类别：由你根据问题判断，不要要求用户先选分类。\n求测人性别：${agentCase.gender}\n\n页面已经完成排盘，chart 已放在 case 中。请先判断类别，再按需调用工具；不要一次把全部上下文拉满。`,
     },
   ];
   let toolCalls = 0;

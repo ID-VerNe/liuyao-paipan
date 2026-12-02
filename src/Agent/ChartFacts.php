@@ -4,7 +4,6 @@ namespace LiuYao\Agent;
 
 use LiuYao\Application\Service\NajiaService;
 use LiuYao\Domain\Constants\WuxingConst;
-use LiuYao\Utils\LunarCalendar\Converters;
 
 /**
  * 六爻解卦「事实层」
@@ -90,41 +89,24 @@ class ChartFacts
     }
 
     /**
-     * 问题里写了“今天/明天/后天”等相对日期时，先把它换算成具体的流日干支。
+     * 问题里写了相对日期/绝对日期时，先换算成具体的流日干支。
      * 六爻问“明天适不适合”属于定日问题，不应拿远期应期表来替代。
      */
     private function targetDates(): array
     {
-        if (!preg_match('/(大后天|后天|明天|明日|明儿|今天|今日)/u', $this->question, $m)) {
+        $resolved = DateResolver::resolve($this->question, (string)($this->chart['time'] ?? ''), 'chart');
+        if (empty($resolved['ok'])) {
             return [];
         }
 
-        $offset = match ($m[1]) {
-            '大后天' => 3,
-            '后天' => 2,
-            '明天', '明日', '明儿' => 1,
-            default => 0,
-        };
-        $base = \DateTimeImmutable::createFromFormat(
-            'Y年m月d日 H:i:s',
-            (string)($this->chart['time'] ?? ''),
-            new \DateTimeZone('Asia/Shanghai')
-        );
-        if (!$base) {
-            $base = new \DateTimeImmutable('now', new \DateTimeZone('Asia/Shanghai'));
-        }
-
-        $date = $base->modify("+{$offset} day");
-        $solar = $date->format('Y-m-d');
-        list(, , $dayGanzhi) = Converters::solarToLunar($solar);
-        $dayZhi = mb_substr($dayGanzhi, 1, 1);
-
         return [[
-            'label' => $m[1],
-            'solar' => $solar,
-            'day_ganzhi' => $dayGanzhi,
-            'day_zhi' => $dayZhi,
-            'day_wuxing' => self::DIZHI_WUXING[$dayZhi] ?? '',
+            'label' => $resolved['label'],
+            'solar' => $resolved['solar'],
+            'day_ganzhi' => $resolved['day_ganzhi'],
+            'day_zhi' => $resolved['day_zhi'],
+            'day_wuxing' => $resolved['day_wuxing'],
+            'weekday' => $resolved['weekday'],
+            'offset_days' => $resolved['offset_days'],
         ]];
     }
 
@@ -132,7 +114,7 @@ class ChartFacts
     {
         // “其他”里的饮食消费类问题，妻财为食物/花费，子孙为口福/消化，
         // 不能一律用世爻代替用神。
-        if ($this->category === '其他'
+        if (in_array($this->category, ['其他', '饮食'], true)
             && preg_match('/吃|喝|餐|自助|美食|饮食|口味|火锅|烧烤|猪杂/u', $this->question)) {
             return '妻财';
         }
@@ -149,6 +131,7 @@ class ChartFacts
             case '出行':
             case '谋事':
             case '其他': return '世';
+            case '饮食': return '妻财';
             case '行人': return '应';
             case '失物': return '妻财';
             case '官讼': return '官鬼';
