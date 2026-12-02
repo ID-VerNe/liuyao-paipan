@@ -83,7 +83,7 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
 1. **旧入口确实下线**：`https://你的域名/agent.php` 返回 404。若返回 200，从站点根删掉它——它会把请求体里的 `config` 透传给 `LiuyaoAgent`，等于给外部一个换网关的口子（步骤 5 已让代码忽略该参数，但文件本身也不该在线上）。
 2. **限流真的会触发**：临时把 `LIUYAO_MAX_REQ_PER_HOUR_IP=3`，连点几次解卦，确认返回 429 且错误码是 `RATE_LIMITED`，然后改回原值。看到 500/HTML 说明限流路径被 WAF 或错误配置吃掉了。
 3. **工具配额真的会触发**：`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP=5`，一次解卦就能打满，确认 429 `RATE_LIMITED`，改回。
-4. **（可选）预算熔断**：`LIUYAO_MAX_TOKENS_PER_IP_DAY=1000`，一次请求后确认 429 `IP_BUDGET_EXCEEDED` / 503 `BUDGET_EXHAUSTED`。默认值是 `0 = 不限`，所以不设就不会触发，这是有意的。
+4. **（可选）预算熔断**：`LIUYAO_MAX_TOKENS_PER_IP_DAY=1000`，一次请求后确认 429 `IP_BUDGET_EXCEEDED` / 503 `BUDGET_EXHAUSTED`。默认值是 `0 = 不限`，所以不设就不会触发，这是有意的——正因如此才必须由网关侧日预算兜底（D 段第 6 条）。
 5. **日志里没有 key**：随便触发一次 `hasKey=false` 的失败请求，看主机错误日志，确认没有 `Bearer sk-…`、没有 `agent-config.local.php` 的内容。代码只记固定文案与异常摘要。
 6. **浏览器侧**：刷新页面后，`localStorage` / `sessionStorage` / URL 里都不该出现 key 或 token 之外的敏感值（token 只在内存里，TTL 1800s）。
 
@@ -98,7 +98,7 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
 | **轮换 API Key** | 历史上存在“打包时把 `agent-config.local.php` 一起打进去”的版本，任何拿到过旧 zip 的人都可能已有旧 key | 网关后台生成新 key，旧 key 立即吊销；主机上更新配置后 `health` 仍 `hasKey=true` |
 | 网关侧绑定出口 IP | 就算 key 再次外流，攻击者从别的 IP 用不了 | 网关只允许站点服务器的出口 IP |
 | 网关侧模型白名单 | 防止 key 被拿去跑贵模型 | 只允许这一个 model 名 |
-| 网关侧日预算 | 最后一道账：代码里的预算是本地估算，网关侧的才是真账单 | 设一个能接受的日上限，超了直接拒 |
+| 网关侧日预算 | 最后一道账：代码里的预算是本地估算，网关侧的才是真账单；**代码默认 `LIUYAO_MAX_TOKENS_*_DAY=0` 即不限**，这一项没有兜底就等于没有预算 | 在网关后台按量设日/月上限，超了直接拒。参考值：个人自用先设 **日 2M token**——单次完整解卦约 2~7 万 token（多轮工具调用 + 每轮重发历史），2M 大约只够 **几十次**解卦，按网关真实用量校准后调整；同时开“额度预警”邮件 |
 | 确认分享过的包 | 旧 zip 可能被转发过 | 明确不再分发旧包；新包按 A 段流程产出 |
 
 ---
@@ -112,3 +112,5 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
 3. **工具异常分成“可公开”和“未知”两类**：`src/Agent/PublicToolException.php` 里有一份错误目录（`NO_CHART` / `INVALID_COINS` / `KB_NOT_BUILT` / `BAD_SECTION` / `BAD_REFERENCE` / `REFERENCE_FORBIDDEN` / `REFERENCE_NOT_FOUND`），每个码带固定安全文案、`retryable` 和 `suggested`（如“先 cast_chart”“改用 lookup_rule”），模型能据此自我纠正；没登记过的异常仍然只拿到 `TOOL_FAILED` + `工具执行失败`，原文（含路径、命令、上游返回）只进 `error_log`，未登记码也不会采用调用方给的 `suggested`。**仍要记住**：文案是白名单写死的，不要为了“方便排查”往里加路径或上游原文。
 4. **`agent.php?action=plan` 这条死链路已清理干净**：`liuyao-frontend/src/hooks/useInterpret.ts` 已不存在，`vite.config.ts` 的 `/agent.php` 代理已删，`deploy/DEPLOY.md` 里的旧说明已改，`skills/liuyao/references/prompt-template.md` 的措辞已改成“由前端按 SKILL.md 组装”。**`agent.php` 本身仍不要传上线**：历史脚本只要存在就是被扫的入口（B 段 B2.1 要求线上对 `/agent.php` 返回 404），清理死代码不等于可以把它部署出去。
 5. **配置查找链已统一并有回归覆盖（不是残余风险）**：`LlmProxy`（`/llm.php`）与 `LiuyaoAgent` 都只通过 `src/Agent/ModelSettings.php` 取配置，查找链是 `LIUYAO_CONFIG_FILE` → 根上一级 → 根内 `agent-config.local.php`。`tests/security_agent_config.php` 里有断言直接比较两者解析出的 `base_url` / `model` / `config_file`，其中一组用例专门覆盖“只有站点根目录配置文件、没有任何 env 覆盖”这种线上最常见形态。如果仍出现“health 正常但解卦用错网关”，先看两边 `config_file` 是否指向同一个文件（`ModelSettings::configFile()` 会记录实际路径）。
+6. **日预算默认是关闭的，这条不算已解决**：`Quota` 对所有计数/预算维度沿用 `0 = 不限`，`LIUYAO_MAX_TOKENS_PER_IP_DAY` / `LIUYAO_MAX_TOKENS_GLOBAL_DAY` 默认 `0`，也就是**未配置时本地没有任何日消费上限**（这是 PR #10 为了不打断正常使用刻意保留的默认，本次不擅自改回）。
+   **因此**：key 一旦被盗用，代码层不会自己刹车。必须由 **C 段“网关侧日预算”** 兜底；本地这套 reserve/settle 只在“已经设了非 0 值”时起作用。想开本地这层，建议起始值 `LIUYAO_MAX_TOKENS_PER_IP_DAY=2000000`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY=2000000`（单次完整解卦约 2~7 万 token，这个值约合几十次；按实际解卦频次调，不是代码下限），并在 `B2` 第 4 条手工验证一次熔断。
