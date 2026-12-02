@@ -4,9 +4,11 @@
 
   产物：
     deploy/public_html/                 可直接上传的站点根目录
-    deploy/liuyao-agent-public_html.zip 压缩包（含 .htaccess 与 agent-config.local.php）
+    deploy/liuyao-agent-public_html.zip 压缩包（**不含任何密钥配置**）
 
-  注意：包内含 agent-config.local.php（API Key），不要提交到 git，不要公开分享。
+  重要：包内不再包含 agent-config.local.php。上传后把 deploy/agent-config.example.php
+  复制成 agent-config.local.php，放到**站点根目录之外**（优先用环境变量
+  LIUYAO_CONFIG_FILE 指过去），再启动站点。包里带了密钥就是一次泄露。
 #>
 param(
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -17,14 +19,14 @@ $deployDir = Join-Path $Root 'deploy'
 $outDir = Join-Path $deployDir 'public_html'
 $zipPath = Join-Path $deployDir 'liuyao-agent-public_html.zip'
 $distDir = Join-Path $Root 'liuyao-frontend\dist'
-$configFile = Join-Path $Root 'agent-config.local.php'
+$exampleConfig = Join-Path $deployDir 'agent-config.example.php'
 
 Write-Host "Root: $Root"
 if (-not (Test-Path (Join-Path $distDir 'index.html'))) {
     throw "缺少前端构建产物：$distDir\index.html。请先 cd liuyao-frontend && pnpm build"
 }
-if (-not (Test-Path $configFile)) {
-    throw "缺少 agent-config.local.php，无法组装可运行包。"
+if (-not (Test-Path -LiteralPath $exampleConfig)) {
+    throw "缺少配置模板：$exampleConfig"
 }
 
 if (Test-Path $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force }
@@ -49,8 +51,8 @@ foreach ($name in @('src', 'data', 'certs', 'kb', 'skills')) {
     Copy-Item -LiteralPath $src -Destination $outDir -Recurse -Force
 }
 
-# 4) 服务端模型配置（敏感；.htaccess 会拒绝直接访问）
-Copy-Item -LiteralPath $configFile -Destination (Join-Path $outDir 'agent-config.local.php') -Force
+# 4) 配置模板（**不带真实 key**）：让运维照着它把 agent-config.local.php 放到 Web 根之外
+Copy-Item -LiteralPath $exampleConfig -Destination (Join-Path $outDir 'agent-config.example.php') -Force
 
 # 5) Apache 保护规则
 Copy-Item -LiteralPath (Join-Path $deployDir 'htaccess.txt') -Destination (Join-Path $outDir '.htaccess') -Force
@@ -67,6 +69,10 @@ if (-not (Test-Path (Join-Path $outDir 'data\gua.json'))) { throw 'data/gua.json
 if (-not (Test-Path (Join-Path $outDir 'index.html'))) { throw 'index.html 未打入' }
 if (-not (Test-Path (Join-Path $outDir 'index.php'))) { throw 'index.php 跳转未打入' }
 
+# 6b) 包里绝不能有配置文件与任何疑似密钥
+& pwsh -NoProfile -File (Join-Path $Root 'tools\verify-package.ps1') -Path $outDir
+if ($LASTEXITCODE -ne 0) { throw '部署包安全检查未通过（见上面的 [FAIL] / [HIT]）' }
+
 Write-Host "PHP 文件数：$($phpFiles.Count)"
 Write-Host "站点文件总大小：$([math]::Round((Get-ChildItem $outDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 2)) MB"
 
@@ -80,3 +86,4 @@ try {
 }
 if (-not (Test-Path $zipPath)) { throw 'zip 未生成' }
 Write-Host "部署包：$zipPath"
+Write-Host '下一步：把 agent-config.local.php 放到站点根目录之外（或设 LIUYAO_CONFIG_FILE），不要放进 web 根。'
