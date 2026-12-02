@@ -19,11 +19,11 @@ const REQUEST_TIMEOUT_MS = 30_000;
 function messageForError(err: unknown): string {
   if (err instanceof Error) {
     const status = err.message.match(/API 请求失败: (\d{3})/)?.[1];
-    if (status === '502') return '服务暂时不可用（502）。请检查网络后重试，或先查看示例数据。';
-    if (status) return `排盘服务返回 ${status}。请稍后重试，或先查看示例数据。`;
-    if (err.message.includes('Failed to fetch')) return '无法连接排盘服务。请检查网络后重试，或先查看示例数据。';
+    if (status === '502') return '服务暂时不可用（502）。请检查网络后重试。';
+    if (status) return `排盘服务返回 ${status}。请稍后重试。`;
+    if (err.message.includes('Failed to fetch')) return '无法连接排盘服务。请检查网络后重试。';
     console.error('[divination]', err);
-    return '排盘服务暂时不可用，请稍后重试，或先查看示例数据。';
+    return '排盘服务暂时不可用，请稍后重试。';
   }
   return '未知错误，请稍后重试。';
 }
@@ -36,26 +36,38 @@ export function useDivination(): UseDivinationReturn {
   const [revision, setRevision] = useState(0);
   const requestIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const timeoutRef = useRef<number | null>(null);
+
+  const clearRequestTimeout = useCallback(() => {
+    if (timeoutRef.current !== null) {
+      window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+  }, []);
 
   const cancelPending = useCallback(() => {
     requestIdRef.current += 1;
+    clearRequestTimeout();
     abortRef.current?.abort();
     abortRef.current = null;
-  }, []);
+  }, [clearRequestTimeout]);
 
   useEffect(() => () => {
     requestIdRef.current += 1;
+    clearRequestTimeout();
     abortRef.current?.abort();
     abortRef.current = null;
-  }, []);
+  }, [clearRequestTimeout]);
 
   const performDivination = useCallback(async (coins?: readonly number[]) => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
+    clearRequestTimeout();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    timeoutRef.current = timeoutId;
 
     setLoading(true);
     setError(null);
@@ -92,19 +104,20 @@ export function useDivination(): UseDivinationReturn {
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
       if (controller.signal.aborted) {
-        setError('排盘请求超时（30 秒）。请检查网络后重试，或先查看示例数据。');
+        setError('排盘请求超时（30 秒）。请检查网络后重试。');
       } else {
         // 重排失败不清空上一次成功结果；页面用非阻塞提示说明仍在显示旧盘。
         setError(messageForError(err));
       }
     } finally {
       window.clearTimeout(timeoutId);
+      if (timeoutRef.current === timeoutId) timeoutRef.current = null;
       if (requestId === requestIdRef.current) {
         setLoading(false);
         abortRef.current = null;
       }
     }
-  }, []);
+  }, [clearRequestTimeout]);
 
   const reset = useCallback(() => {
     cancelPending();
@@ -126,3 +139,4 @@ export function useDivination(): UseDivinationReturn {
 
   return { result, loading, error, revision, performDivination, restore, reset, coins };
 }
+
