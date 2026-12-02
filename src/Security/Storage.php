@@ -22,7 +22,7 @@ class Storage
         }
 
         // 防止把会话/配额/密钥写进 Web 根目录（F3 的同类问题）。
-        // 用词法路径比对，目录尚不存在时也能拦住；realpath 只用于解析符号链接后的复核。
+        // 用词法路径比对，目录尚不存在时也能拦住。
         $docRoot = isset($_SERVER['DOCUMENT_ROOT']) ? (string)$_SERVER['DOCUMENT_ROOT'] : '';
         if ($docRoot !== '' && is_dir($docRoot)) {
             $full = self::normalizePath(self::absolutePath($dir));
