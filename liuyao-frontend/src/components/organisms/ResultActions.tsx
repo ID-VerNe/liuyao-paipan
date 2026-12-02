@@ -6,6 +6,7 @@ export interface ResultActionsProps {
   readonly copied: boolean;
   readonly shareState: 'idle' | 'copied' | 'failed';
   readonly loading: boolean;
+  readonly copyHint?: string;
   readonly onCopy: () => void;
   readonly onShare: () => void;
   readonly onRecast: () => void;
@@ -17,6 +18,7 @@ export default function ResultActions({
   copied,
   shareState,
   loading,
+  copyHint = '完成解卦后可复制全部',
   onCopy,
   onShare,
   onRecast,
@@ -64,7 +66,7 @@ export default function ResultActions({
         </button>
         {!canCopy && (
           <p className="text-xs leading-6 text-text-muted sm:ml-auto">
-            完成解卦后可复制全部
+            {copyHint}
           </p>
         )}
       </div>

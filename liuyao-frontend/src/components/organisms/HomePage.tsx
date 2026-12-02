@@ -189,6 +189,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setInterpretStatus('idle');
     setDialog(null);
     requestedCoinsRef.current = entry.coins;
+    lastSavedRef.current = `${entry.result.time}|${entry.result.bengua.name}|${entry.result.biangua.name}|${entry.question}`;
     setRestoreVersion((value) => value + 1);
     restore(entry.result, entry.coins);
   }, [restore]);
@@ -233,7 +234,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const hasQuestion = !useFallback && (Boolean(effectiveResult) || (!loading && !error));
 
   return (
-    <div className="min-h-screen bg-background">
+    <div id="top" className="min-h-screen bg-background">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:border focus:border-primary focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:text-primary"
@@ -432,6 +433,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
               copied={copied}
               shareState={shareState}
               loading={loading}
+              copyHint={useFallback ? '示例盘不参与复制' : undefined}
               onCopy={handleCopy}
               onShare={handleShare}
               onRecast={handleRetry}
@@ -460,7 +462,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
                 提示：本系统基于京氏易传与增删卜易纳甲理论体系
               </p>
               <a
-                href="#main"
+                href="#top"
                 className="inline-flex min-h-11 items-center justify-center gap-1 rounded-full px-3 text-xs font-semibold text-text-secondary transition-colors hover:text-primary"
               >
                 <Icon name="chevron-up" size={16} />
