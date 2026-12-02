@@ -9,6 +9,11 @@ namespace LiuYao\Agent;
  */
 class LlmProxy
 {
+    /** 客户端不能指定输出上限：服务端默认 4096，最多 8192 */
+    private const DEFAULT_MAX_TOKENS = 4096;
+    private const HARD_MAX_TOKENS = 8192;
+    private const TIMEOUT_SECONDS = 240;
+
     private string $root;
     private array $cfg;
 
@@ -93,7 +98,7 @@ class LlmProxy
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
             CURLOPT_HTTPHEADER => $this->headers(false),
-            CURLOPT_TIMEOUT => 600,
+            CURLOPT_TIMEOUT => self::TIMEOUT_SECONDS,
             CURLOPT_CONNECTTIMEOUT => 20,
             CURLOPT_RETURNTRANSFER => true,
         ];
@@ -114,35 +119,8 @@ class LlmProxy
         return $json;
     }
 
-    /** 流式转发；$onChunk 接收原始 SSE 文本 */
-    public function stream(array $body, callable $onChunk): void
-    {
-        if (!$this->hasKey()) throw new \RuntimeException('服务端未配置模型 API Key');
-        $url = $this->endpoint();
-        $payload = $this->payload($body, true);
-        $buf = '';
-        $ch = curl_init($url);
-        $opts = [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
-            CURLOPT_HTTPHEADER => $this->headers(true),
-            CURLOPT_TIMEOUT => 600,
-            CURLOPT_CONNECTTIMEOUT => 20,
-            CURLOPT_RETURNTRANSFER => false,
-            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use ($onChunk, &$buf) {
-                $onChunk($chunk);
-                return strlen($chunk);
-            },
-        ];
-        $this->applyCa($opts);
-        curl_setopt_array($ch, $opts);
-        $ok = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-        if ($ok === false || $err !== '') throw new \RuntimeException('模型流式请求失败：' . $err);
-        if ($code >= 400) throw new \RuntimeException('模型接口返回 HTTP ' . $code);
-    }
+    // 流式转发已移除：/llm.php 只支持非流式（流式是 issue 里点名的 DoS 面）。
+    // 如需恢复，必须同时加并发信号量与按流计费。
 
     private function endpoint(): string
     {
@@ -164,7 +142,12 @@ class LlmProxy
             $payload['tool_choice'] = $body['tool_choice'] ?? 'auto';
             $payload['parallel_tool_calls'] = false;
         }
-        if ($this->cfg['max_tokens'] > 0) $payload['max_tokens'] = $this->cfg['max_tokens'];
+        // 客户端传的 max_tokens/model/temperature 一律忽略，只用服务端配置
+        $maxTokens = (int)$this->cfg['max_tokens'];
+        if ($maxTokens <= 0) {
+            $maxTokens = (int)(getenv('LIUYAO_MAX_OUTPUT_TOKENS') ?: self::DEFAULT_MAX_TOKENS);
+        }
+        $payload['max_tokens'] = min(max(1, $maxTokens), self::HARD_MAX_TOKENS);
         if ($this->cfg['reasoning_effort'] !== '') {
             $payload['reasoning'] = ['effort' => $this->cfg['reasoning_effort']];
         }

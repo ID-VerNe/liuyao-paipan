@@ -6,6 +6,7 @@ import type {
 } from '../types/agent';
 import { AGENT_TOOLS, executeTool } from './tools';
 import { parseJsonLoose } from '../lib/parseJson';
+import { authFetch } from '../lib/session';
 
 interface ChatToolCall {
   id: string;
@@ -109,7 +110,7 @@ function compact(messages: ChatMessage[], agentCase: AgentCase): ChatMessage[] {
 }
 
 async function callLlm(messages: ChatMessage[], signal?: AbortSignal): Promise<ChatMessage> {
-  const response = await fetch('/llm.php', {
+  const response = await authFetch('/llm.php', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

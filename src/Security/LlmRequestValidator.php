@@ -11,9 +11,11 @@ namespace LiuYao\Security;
  */
 class LlmRequestValidator
 {
-    /** 与 liuyao-frontend/src/agent/tools.ts 的 AGENT_TOOLS 保持一致 */
+    /** 与 liuyao-frontend/src/agent/tools.ts 的 AGENT_TOOLS 保持一致（测试会断言两边一致） */
     public const ALLOWED_TOOLS = [
         'classify_question',
+        'get_current_time',
+        'resolve_date',
         'cast_chart',
         'inspect_chart',
         'resolve_yongshen',
@@ -41,7 +43,7 @@ class LlmRequestValidator
     {
         $maxMessages = (int)($this->limits['messages'] ?? 50);
         $maxChars = (int)($this->limits['input_chars'] ?? 120000);
-        $maxTools = (int)($this->limits['tools'] ?? 12);
+        $maxTools = (int)($this->limits['tools'] ?? 16);
         $maxMessageChars = (int)($this->limits['message_chars'] ?? 40000);
 
         if (!empty($body['stream'])) {
@@ -57,6 +59,7 @@ class LlmRequestValidator
         }
 
         $total = 0;
+        $han = 0;
         foreach ($messages as $message) {
             if (!is_array($message)) {
                 return $this->fail('BAD_MESSAGES', 'message 必须是对象');
@@ -74,16 +77,21 @@ class LlmRequestValidator
                 return $this->fail('MESSAGE_TOO_LONG', '单条消息过长');
             }
             $total += $len;
+            $han += $content === null ? 0 : (int)preg_match_all('/\p{Han}/u', $content);
             if (isset($message['tool_calls'])) {
                 $encoded = json_encode($message['tool_calls'], JSON_UNESCAPED_UNICODE);
                 if (is_string($encoded)) {
                     $total += mb_strlen($encoded, 'UTF-8');
+                    $han += (int)preg_match_all('/\p{Han}/u', $encoded);
                 }
             }
         }
         if ($total > $maxChars) {
             return $this->fail('INPUT_TOO_LARGE', '请求体超过长度上限');
         }
+
+        // 中文一字约 1 token，不能按 4 字符一 token 估；这里按 Han 字数单独计
+        $estimatedTokens = (int)ceil(max(0, $total - $han) / 4) + $han + 512;
 
         $tools = $body['tools'] ?? null;
         if ($tools !== null && !is_array($tools)) {
@@ -104,7 +112,20 @@ class LlmRequestValidator
             return $this->fail('DUPLICATE_TOOL', '工具重复声明');
         }
 
-        return ['ok' => true, 'tools' => $names, 'chars' => $total];
+        // tool_choice 只允许 auto / none（不支持 required 或指定函数对象）
+        if (isset($body['tool_choice'])) {
+            $choice = $body['tool_choice'];
+            if (!is_string($choice) || !in_array($choice, ['auto', 'none'], true)) {
+                return $this->fail('BAD_TOOL_CHOICE', 'tool_choice 只支持 auto/none');
+            }
+        }
+
+        return [
+            'ok' => true,
+            'tools' => $names,
+            'chars' => $total,
+            'estimated_tokens' => $estimatedTokens,
+        ];
     }
 
     private function fail(string $error, string $message): array
