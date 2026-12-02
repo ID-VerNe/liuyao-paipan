@@ -62,7 +62,9 @@ class ToolService
                 default => $this->error('UNKNOWN_TOOL', '未知工具：' . $tool),
             };
         } catch (\Throwable $e) {
-            return $this->error('TOOL_FAILED', $e->getMessage());
+            // 异常文案可能带文件路径 / 内部实现，只进日志，信封给通用码
+            error_log('liuyao tool ' . $tool . ': ' . $e->getMessage());
+            return $this->error('TOOL_FAILED', '工具执行失败');
         }
     }
 

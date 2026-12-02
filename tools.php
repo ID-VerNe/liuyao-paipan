@@ -57,6 +57,7 @@ function tools_error(int $status, string $error, string $message = ''): void
     tools_reply($status, $payload);
 }
 
+header_remove('X-Powered-By');
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-cache');
 header('X-Content-Type-Options: nosniff');

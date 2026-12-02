@@ -17,6 +17,7 @@ require_once __DIR__ . '/autoloader.php';
 use LiuYao\Agent\ChartTool;
 use LiuYao\Security\RequestGuard;
 
+header_remove('X-Powered-By');
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
@@ -68,8 +69,12 @@ try {
     $response = ChartTool::cast($coins);
     echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 } catch (Throwable $e) {
+    // 细节只进服务端日志，响应不给内部路径 / 异常文案
+    error_log('liuyao api: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
-        'error' => $e->getMessage(),
+        'ok' => false,
+        'error' => 'SERVER_ERROR',
+        'message' => '排盘服务异常',
     ], JSON_UNESCAPED_UNICODE);
 }
