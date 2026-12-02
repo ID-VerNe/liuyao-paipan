@@ -70,10 +70,13 @@ class DraftAudit
 
         // 3. 日期必须来自事实层应期
         $allowedDates = [];
-        foreach (($this->facts['yingqi'] ?? []) as $y) {
-            foreach (($y['dates'] ?? []) as $dateText) {
-                if (preg_match('/(\d{1,2})月(\d{1,2})日/u', $dateText, $dm)) {
-                    $allowedDates[] = (int)$dm[1] . '-' . (int)$dm[2];
+        $hasTargetDates = !empty($this->facts['target_dates']);
+        if (!$hasTargetDates) {
+            foreach (($this->facts['yingqi'] ?? []) as $y) {
+                foreach (($y['dates'] ?? []) as $dateText) {
+                    if (preg_match('/(\d{1,2})月(\d{1,2})日/u', $dateText, $dm)) {
+                        $allowedDates[] = (int)$dm[1] . '-' . (int)$dm[2];
+                    }
                 }
             }
         }

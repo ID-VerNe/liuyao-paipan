@@ -846,9 +846,13 @@ class ChartFacts
             }
             $lines['定应期'][] = $text;
         }
-        foreach ($yingqi as $y) {
-            $dates = $y['dates'] ? implode('、', $y['dates']) : '无近期日辰可用';
-            $lines['定应期'][] = "{$y['zhi']}日：{$y['reason']}（{$dates}）";
+        if ($targetDates) {
+            $lines['定应期'][] = '问题已指定日期，远期应期仅作参考，不替代指定流日。';
+        } else {
+            foreach ($yingqi as $y) {
+                $dates = $y['dates'] ? implode('、', $y['dates']) : '无近期日辰可用';
+                $lines['定应期'][] = "{$y['zhi']}日：{$y['reason']}（{$dates}）";
+            }
         }
         if (!$lines['定应期']) $lines['定应期'] = ['应期信息不足，暂按月令观察'];
 
