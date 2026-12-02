@@ -34,6 +34,7 @@ set_time_limit(60);
 require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\KnowledgeBase;
+use LiuYao\Agent\PublicToolException;
 use LiuYao\Agent\ToolService;
 use LiuYao\Security\RequestGuard;
 
@@ -166,7 +167,27 @@ try {
         }
     }
 
-    tools_reply(200, $result);
+    // 8) 工具层的“参数非法”（如非法爻值）按 400 回，属于请求契约问题；
+    //    其余工具失败（NO_CHART / REFERENCE_FORBIDDEN 等）仍是 200 信封，交给模型自我纠正
+    $status = 200;
+    if (empty($result['ok']) && (string)($result['error'] ?? '') === 'INVALID_COINS') {
+        $status = 400;
+    }
+    tools_reply($status, $result);
+} catch (PublicToolException $e) {
+    // 已登记的可公开异常：状态码按语义，文案例外；细节只进日志
+    error_log('liuyao tools public-err ' . $e->errorCode . ': ' . $e->getMessage());
+    $status = match ($e->errorCode) {
+        'KB_NOT_BUILT' => 503,
+        default => 400,
+    };
+    tools_reply($status, [
+        'ok' => false,
+        'error' => $e->errorCode,
+        'message' => $e->safeMessage,
+        'retryable' => $e->retryable,
+        'suggested' => $e->suggested,
+    ]);
 } catch (Throwable $e) {
     // 细节只进服务端日志，响应不回内部路径 / 实现细节
     error_log('liuyao tools: ' . $e->getMessage());

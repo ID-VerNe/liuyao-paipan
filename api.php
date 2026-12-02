@@ -15,6 +15,7 @@ date_default_timezone_set('Asia/Shanghai');
 require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\ChartTool;
+use LiuYao\Agent\PublicToolException;
 use LiuYao\Security\RequestGuard;
 
 header_remove('X-Powered-By');
@@ -60,14 +61,32 @@ try {
         $input = json_decode($raw ?: '{}', true) ?: [];
     }
 
-    if (isset($input['coins']) && is_array($input['coins']) && count($input['coins']) === 6) {
-        $coins = array_map('intval', $input['coins']);
-    } else {
+    // coins 省略 / "random" / 空数组 => 随机起卦；给了但格式不对 => 输入校验失败（400），
+    // 不再静默改成随机，否则调用方传错值会拿到一个看似正常的盘。
+    $coinsInput = $input['coins'] ?? null;
+    if ($coinsInput === null || $coinsInput === '' || $coinsInput === 'random'
+        || (is_array($coinsInput) && $coinsInput === [])) {
         $coins = ChartTool::randomCoins();
+    } else {
+        if (!is_array($coinsInput)) {
+            throw PublicToolException::invalidCoins('coins is not an array');
+        }
+        $coins = $coinsInput; // 个数/取值由 ChartTool::cast 校验，失败抛 INVALID_COINS
     }
 
     $response = ChartTool::cast($coins);
     echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+} catch (PublicToolException $e) {
+    // 输入校验失败：400 + 安全错误码，不回内部细节
+    error_log('liuyao api public-err ' . $e->errorCode . ': ' . $e->getMessage());
+    http_response_code(400);
+    echo json_encode([
+        'ok' => false,
+        'error' => $e->errorCode,
+        'message' => $e->safeMessage,
+        'retryable' => $e->retryable,
+        'suggested' => $e->suggested,
+    ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     // 细节只进服务端日志，响应不给内部路径 / 异常文案
     error_log('liuyao api: ' . $e->getMessage());

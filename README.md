@@ -118,6 +118,8 @@ LLM 决定下一步
 
 `POST /tools.php`，Body `{tool, args, case}`，返回 `{ok, summary, data, refs, next, warnings}`。
 
+状态码按“谁的错”分：请求本身不合法（坏 JSON、缺 `tool`、`cast_chart` 的爻值不是 6 个 6/7/8/9）回 **400** + 安全错误码（`BAD_JSON` / `MISSING_TOOL` / `INVALID_COINS`）；工具内部的语义失败（`NO_CHART`、`REFERENCE_FORBIDDEN`、`BAD_SECTION` 等）仍回 **200 信封**（`ok:false` + `error` + `retryable` + `suggested`），因为模型要据此决定下一步调什么；未登记的异常回 **500** `SERVER_ERROR`（`/tools.php?action=stats` 读不到知识库时回 **503** `KB_NOT_BUILT`；工具调用内部的 `KB_NOT_BUILT` 仍走 200 信封），详情只进服务端日志。`/api.php` 同理：`coins` 省略、`"random"` 或空数组表示随机起卦，给了但格式/取值不对回 400 `INVALID_COINS`，不再静默改成随机。
+
 `POST /tools.php` 与 `GET /tools.php?action=stats` 都需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。`read_reference` 只能展开本会话 `search_references` 检索到过的片段，其余返回 `REFERENCE_FORBIDDEN`；`stats` 只回 `chunks/terms/books` 三个计数。工具失败分两类：已登记的“可公开异常”（`NO_CHART`、`INVALID_COINS`、`KB_NOT_BUILT`、`BAD_SECTION`、`BAD_REFERENCE`、`REFERENCE_FORBIDDEN`、`REFERENCE_NOT_FOUND`）会带安全文案、`retryable` 和 `suggested`，模型可据此纠正；未登记的异常统一 `TOOL_FAILED` + 通用文案，细节只进服务端日志。限额：`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）、`LIUYAO_MAX_TOOL_PAYLOAD_BYTES`（默认 2MB）。
 
 | 工具 | 作用 |
