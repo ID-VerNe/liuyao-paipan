@@ -359,6 +359,7 @@ class ChartFacts
                 elseif ((WuxingConst::PROGRESSION_MAP[$bianZhi] ?? '') === $dizhi) $jin = '化退神';
                 $bianKong = in_array($bianZhi, $this->kong, true);
                 $bianLiuqin = $this->liuqinOf($bianWx);
+                $bianXing = in_array($dizhi . $bianZhi, ['寅巳', '巳寅', '丑戌', '戌未', '未丑', '子卯', '卯子'], true) ? '相刑' : '';
 
                 $entry['bian'] = [
                     'dizhi' => $bianZhi,
@@ -367,10 +368,12 @@ class ChartFacts
                     'back_relation' => $backRel,
                     'to_yongshen' => $toYong,
                     'jin' => $jin,
+                    'xing' => $bianXing,
                     'kong' => $bianKong,
                 ];
 
                 $text .= "；变{$bianZhi}{$bianWx}（{$bianLiuqin}）";
+                if ($bianXing) $text .= "，{$bianZhi}{$dizhi}{$bianXing}";
                 if ($backRel === '生') $text .= "，回头生本爻，力量增强";
                 elseif ($backRel === '克') $text .= "，回头克本爻，动而受挫";
                 elseif ($backRel === '受生') $text .= "，本爻生变爻，力量外泄";
