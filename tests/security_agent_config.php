@@ -21,6 +21,7 @@ putenv('LIUYAO_CA_BUNDLE');
 require_once __DIR__ . '/../autoloader.php';
 
 use LiuYao\Agent\LiuyaoAgent;
+use LiuYao\Agent\LlmProxy;
 
 $pass = 0;
 $fail = 0;
@@ -106,12 +107,49 @@ eq('https://env-gateway.example.com/v1', $cfgLegacy['base_url'], '旧调用（�
 echo "=== agent-config.local.php 仍然是文件来源 ===\n";
 putenv('LIUYAO_LLM_BASE');
 putenv('LIUYAO_LLM_KEY');
+putenv('LIUYAO_CA_BUNDLE'); // 上一段的 env 必须清掉，否则本段断言会被环境残留影响
+putenv('LIUYAO_LLM_REASONING');
 file_put_contents($tmpRoot . '/agent-config.local.php', "<?php\nreturn ['base_url' => 'https://file-gateway.example.com/v1', 'api_key' => 'FILEKEY'];\n");
 $agentFile = new LiuyaoAgent($malicious, $tmpRoot);
 $cfgFile = cfgOf($agentFile);
 eq('https://file-gateway.example.com/v1', $cfgFile['base_url'], '配置文件里的 base_url 生效');
 ok($agentFile->hasKey() === true, '配置文件里的 key 生效');
 ok(!str_contains($cfgFile['base_url'], 'attacker'), '配置文件优先于请求体');
+
+echo "=== env 与配置文件对撞：env 必须赢 ===\n";
+putenv('LIUYAO_LLM_BASE=https://env-wins.example.com/v1');
+$agentClash = new LiuyaoAgent($malicious, $tmpRoot);
+$cfgClash = cfgOf($agentClash);
+eq('https://env-wins.example.com/v1', $cfgClash['base_url'], 'env 与文件同时存在时 env 的 base_url 生效');
+ok(str_ends_with(str_replace('\\', '/', $cfgClash['config_file']), '/agent-config.local.php'), '记录的是实际生效的配置文件');
+ok(str_contains(str_replace('\\', '/', $cfgClash['config_file']), 'liuyao-agent-test-'), '记录的文件在临时根目录里');
+putenv('LIUYAO_LLM_BASE');
+
+echo "=== LIUYAO_CONFIG_FILE 与 LlmProxy 用同一套查找链 ===\n";
+$configFile = $tmpRoot . '/outside.php';
+file_put_contents($configFile, "<?php\nreturn ['base_url' => 'https://config-file.example.com/v1', 'model' => 'file-model'];\n");
+putenv('LIUYAO_LLM_MODEL'); // env 优先于文件，不清掉就测不到文件里的值
+putenv('LIUYAO_CONFIG_FILE=' . $configFile);
+$agentViaEnvFile = new LiuyaoAgent($malicious, $tmpRoot);
+$cfgViaEnvFile = cfgOf($agentViaEnvFile);
+$proxyViaEnvFile = new LlmProxy($tmpRoot);
+$proxyCfg = (function () { return $this->cfg; })->call($proxyViaEnvFile);
+eq('https://config-file.example.com/v1', $cfgViaEnvFile['base_url'], 'LIUYAO_CONFIG_FILE 对 LiuyaoAgent 生效');
+eq('file-model', $cfgViaEnvFile['model'], 'LIUYAO_CONFIG_FILE 的 model 生效');
+eq($configFile, $cfgViaEnvFile['config_file'], '记录实际使用的配置文件');
+eq($cfgViaEnvFile['base_url'], $proxyCfg['base_url'], 'LlmProxy 与 LiuyaoAgent 解析出同一个 base_url');
+eq($cfgViaEnvFile['model'], $proxyCfg['model'], 'LlmProxy 与 LiuyaoAgent 解析出同一个 model');
+eq($cfgViaEnvFile['config_file'], $proxyCfg['config_file'], '两者记录同一个配置文件路径');
+putenv('LIUYAO_CONFIG_FILE');
+
+echo "=== 根上一级目录也能被找到 ===\n";
+$parentRoot = $tmpRoot . '/nested/site';
+@mkdir($parentRoot, 0777, true);
+file_put_contents(dirname($parentRoot) . '/agent-config.local.php', "<?php\nreturn ['base_url' => 'https://parent-dir.example.com/v1'];\n");
+$agentParent = new LiuyaoAgent([], $parentRoot);
+$cfgParent = cfgOf($agentParent);
+eq('https://parent-dir.example.com/v1', $cfgParent['base_url'], '根上一级的配置文件生效');
+@unlink(dirname($parentRoot) . '/agent-config.local.php');
 
 echo "========================================\n";
 echo "  通过: {$pass}\n";

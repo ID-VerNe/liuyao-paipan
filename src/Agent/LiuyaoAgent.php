@@ -29,47 +29,8 @@ class LiuyaoAgent
         if ($config !== []) {
             error_log('liuyao: 忽略运行期传入的 LiuyaoAgent 配置，模型配置只来自环境变量与 agent-config.local.php');
         }
-        $local = [];
-        $localFile = $this->root . '/agent-config.local.php';
-        if (is_file($localFile)) {
-            $tmp = include $localFile;
-            if (is_array($tmp)) $local = $tmp;
-        }
-        $pick = function (array $values): string {
-            foreach ($values as $v) {
-                if ($v !== null && trim((string)$v) !== '') return (string)$v;
-            }
-            return '';
-        };
-        $this->cfg = [
-            'base_url' => $pick([
-                getenv('LIUYAO_LLM_BASE') ?: null,
-                $local['base_url'] ?? null,
-                'https://silicon.yuuverne.site/magpie/v1',
-            ]),
-            'model' => $pick([
-                getenv('LIUYAO_LLM_MODEL') ?: null,
-                $local['model'] ?? null,
-                'coarena/gpt-6-luna',
-            ]),
-            'api_key' => $pick([
-                getenv('LIUYAO_LLM_KEY') ?: null,
-                $local['api_key'] ?? null,
-            ]),
-            'reasoning_effort' => $pick([
-                getenv('LIUYAO_LLM_REASONING') ?: null,
-                $local['reasoning_effort'] ?? null,
-                'max',
-            ]),
-            'temperature' => (float)($local['temperature'] ?? 0.3),
-            // 0 表示交给服务端默认上限（LlmProxy: 4096，硬顶 8192）
-            'max_tokens' => (int)($local['max_tokens'] ?? 0),
-            'ca_bundle' => $pick([
-                getenv('LIUYAO_CA_BUNDLE') ?: null,
-                $local['ca_bundle'] ?? null,
-                $this->root . '/certs/cacert.pem',
-            ]),
-        ];
+        // 与 LlmProxy 共用同一套查找链（ModelSettings），避免两处实现漂移
+        $this->cfg = ModelSettings::load($this->root);
     }
 
     public function hasKey(): bool

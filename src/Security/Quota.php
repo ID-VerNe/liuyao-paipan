@@ -5,7 +5,7 @@ namespace LiuYao\Security;
 /**
  * 配额与预算计数。
  *
- * 四个维度（均可通过环境变量覆盖）：
+ * 四个维度（均可通过环境变量覆盖，值 0 表示该维度不限）：
  *   - 每 IP 每小时请求数      LIUYAO_MAX_REQ_PER_HOUR_IP   （默认 60）
  *   - 每 session 请求数       LIUYAO_MAX_REQ_PER_SESSION   （默认 40，由 SessionStore 记）
  *   - 每 IP 每日 token        LIUYAO_MAX_TOKENS_PER_IP_DAY （默认 0 = 不限）
@@ -24,18 +24,18 @@ class Quota
     {
         $this->dir = $dir ?: Storage::ensureDir(Storage::dataDir() . DIRECTORY_SEPARATOR . 'quota');
         $defaults = [
-            'req_hour_ip' => (int)(getenv('LIUYAO_MAX_REQ_PER_HOUR_IP') ?: 60),
-            'req_session' => (int)(getenv('LIUYAO_MAX_REQ_PER_SESSION') ?: 40),
+            'req_hour_ip' => self::envInt('LIUYAO_MAX_REQ_PER_HOUR_IP', 60),
+            'req_session' => self::envInt('LIUYAO_MAX_REQ_PER_SESSION', 40),
             'tokens_ip_day' => self::envInt('LIUYAO_MAX_TOKENS_PER_IP_DAY', 0),
             'tokens_global_day' => self::envInt('LIUYAO_MAX_TOKENS_GLOBAL_DAY', 0),
-            'input_chars' => (int)(getenv('LIUYAO_MAX_INPUT_CHARS') ?: 120000),
-            'messages' => (int)(getenv('LIUYAO_MAX_MESSAGES') ?: 50),
-            'tools' => (int)(getenv('LIUYAO_MAX_TOOLS') ?: 16),
-            'output_tokens' => (int)(getenv('LIUYAO_MAX_OUTPUT_TOKENS') ?: 4096),
-            'mint_hour_ip' => (int)(getenv('LIUYAO_MAX_MINT_PER_HOUR_IP') ?: 30),
-            'tool_req_min_ip' => (int)(getenv('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP') ?: 60),
-            'tool_calls_session' => (int)(getenv('LIUYAO_MAX_TOOL_CALLS_PER_SESSION') ?: 240),
-            'tool_payload_bytes' => (int)(getenv('LIUYAO_MAX_TOOL_PAYLOAD_BYTES') ?: 2000000),
+            'input_chars' => self::envInt('LIUYAO_MAX_INPUT_CHARS', 120000),
+            'messages' => self::envInt('LIUYAO_MAX_MESSAGES', 50),
+            'tools' => self::envInt('LIUYAO_MAX_TOOLS', 16),
+            'output_tokens' => self::envInt('LIUYAO_MAX_OUTPUT_TOKENS', 4096),
+            'mint_hour_ip' => self::envInt('LIUYAO_MAX_MINT_PER_HOUR_IP', 30),
+            'tool_req_min_ip' => self::envInt('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP', 60),
+            'tool_calls_session' => self::envInt('LIUYAO_MAX_TOOL_CALLS_PER_SESSION', 240),
+            'tool_payload_bytes' => self::envInt('LIUYAO_MAX_TOOL_PAYLOAD_BYTES', 2000000),
         ];
         $this->limits = array_merge($defaults, $overrides);
     }
@@ -131,6 +131,10 @@ class Quota
 
     private function consumeHourly(string $name, int $limit): array
     {
+        // limit <= 0 表示该维度不限（与 token 预算的 0 = 不限 语义一致）
+        if ($limit <= 0) {
+            return ['ok' => true, 'remaining' => -1];
+        }
         // 默认拒绝：拿不到锁/写不了文件时必须 fail-closed，不能放行
         $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         $data = Storage::updateJson($this->file($name), function (array $d) use ($limit, &$result): array {
@@ -159,6 +163,10 @@ class Quota
     /** 通用滑动窗口计数（窗口长度按秒），文件锁内判断+累加，失败即拒绝 */
     private function consumeWindow(string $name, int $windowSeconds, int $limit): array
     {
+        // limit <= 0 表示该维度不限
+        if ($limit <= 0) {
+            return ['ok' => true, 'remaining' => -1];
+        }
         $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         $data = Storage::updateJson($this->file($name), function (array $d) use ($windowSeconds, $limit, &$result): array {
             $now = time();

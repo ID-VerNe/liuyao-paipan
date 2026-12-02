@@ -135,10 +135,16 @@ try {
     # 该实例的 root 没有构建知识库索引，read_reference 会抛异常 -> 信封必须只给通用文案
     $r = Call 'POST' '/tools.php' $tok @{ tool = 'read_reference'; args = @{ chunk_id = 999 } }
     $body = [string]$r.Raw
-    Check '工具异常仍返回 200 信封' ($r.Code -eq 200)
-    Check '信封 ok=false' ($r.Json.ok -eq $false)
-    Check '无内部路径/类名' (-not ($body -match 'Exception|src\\|knowledge'))
-    Check '文案不是异常原文' (-not ($body -match '知识库未构建|no such file|Failed to open'))
+    Check '未检索过的引用被拒' ([string]$r.Json.error -eq 'REFERENCE_FORBIDDEN')
+    Check '被拒时不带正文' (-not ($body -match '"text"'))
+
+    # 没有 case 就调 inspect_chart：一定会走到 dispatch 的 catch，验证 TOOL_FAILED 的通用文案
+    $r2 = Call 'POST' '/tools.php' $tok @{ tool = 'inspect_chart'; args = @{} }
+    $body2 = [string]$r2.Raw
+    Check '内部异常仍返回 200 信封' ($r2.Code -eq 200)
+    Check '内部异常错误码 TOOL_FAILED' ([string]$r2.Json.error -eq 'TOOL_FAILED')
+    Check '内部异常文案固定为通用文案' ([string]$r2.Json.message -eq '工具执行失败')
+    Check '不泄漏异常原文/类名/路径' (-not ($body2 -match 'Exception|src\\|src/|请先 cast_chart|知识库'))
 
     Write-Output ''
     if ($failures -gt 0) {

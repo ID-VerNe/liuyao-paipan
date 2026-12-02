@@ -1,0 +1,110 @@
+# 安全上线检查清单
+
+这份清单对应 issue #3 的七步整改。它的用途是：**换个人来部署时，也能自己判断“这次上线到底安不安全”**，不用回头读 PR 历史。
+
+分三块：
+
+| 阶段 | 谁来做 | 大概耗时 |
+|---|---|---|
+| A. 部署前（构建侧） | 打包的人 | 2 分钟，全是命令 |
+| B. 部署后（线上侧） | 上线的人 | 3 分钟自动 + 5 分钟手工 |
+| C. 只能由 key 所有者做的事 | 有网关账号的人 | 10 分钟，一次性 |
+
+---
+
+## A. 部署前（构建侧）
+
+在项目根目录跑：
+
+```powershell
+pwsh -File tests/security_package.ps1     # 打包与扫描器的自动化测试
+php tests/security_core.php
+php tests/test_cases.php
+php tests/verify_64gua.php
+php tests/verify_classic_cases.php
+php tests/security_agent_config.php
+pwsh -File tests/security_llm_e2e.ps1
+pwsh -File tests/security_tools_e2e.ps1
+pwsh -File tests/security_headers_e2e.ps1
+pwsh -File tools/scan-secrets.ps1         # 被 git 跟踪的文件里有没有疑似真 key
+pwsh -File deploy/build.ps1               # 组装 deploy/public_html + zip
+```
+
+全部要 exit 0。然后核对产物：
+
+| 检查 | 期望 | 不满足时怎么办 |
+|---|---|---|
+| `deploy/public_html/` 里有没有 `agent-config.local.php` | **没有**（只有 `agent-config.example.php` 模板） | `build.ps1` 会自己拒绝；如果手工塞进去了，删掉再打 |
+| 有没有旧入口 `agent.php` / `agent.old.php` / `agent.bak.php` | **没有** | `verify-package.ps1` 按 `agent*.php` 拦，报 `不应打包的旧入口` 就删掉 |
+| `certs/cacert.pem` | **在包里**（Mozilla 公开根证书，203KB，不含私钥） | 缺了会导致 HTTPS 上游校验失败，或被迫关校验——补回来 |
+| zip 是否生成 | `deploy/liuyao-agent-public_html.zip` 存在且是这次构建的 | `verify-package.ps1` 失败会让构建中止，先修它 |
+| `scan-secrets.ps1` | `扫描文件 N 个，未发现疑似密钥` | 有 `[HIT]` 就逐个确认：真 key 立刻换掉并从历史里清；dummy 才考虑加白名单（白名单只放已知测试值） |
+
+> 打包产物里的 `agent-config.example.php` 是模板，占位值是 `CHANGE_ME`，**不是**真 key；它进包是故意的，方便部署方复制。
+
+---
+
+## B. 部署后（线上侧）
+
+### B1. 自动复测（3 分钟）
+
+```powershell
+pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名
+# 证书还在磨合、临时自签时：
+pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
+```
+
+脚本只发 GET 与一次故意非法的 `POST /api.php`；对 `/llm.php` 只做 `GET ?action=health`，**不 POST 任何请求**，所以不消耗模型额度。它检查 24 项核心断言（另加 11 条受保护路径检查，默认开启，本地自测可用 `-SkipPathChecks` 跳过）：
+
+| 组 | 检查 |
+|---|---|
+| 入口 | `/api.php` 200 + JSON；`?action=session` 200 且带 token |
+| 响应头 | `/api.php`、`/api.php?action=session`、`/llm.php`、`/tools.php` 都**没有** `X-Powered-By` |
+| health | `data` 只有 `hasKey` 一个键，值是布尔；不含 `model` / `reasoning_effort` / `base_url` / `PHP/8.x` |
+| tools | `stats` 无令牌 401 `UNAUTHORIZED`；带令牌 200 且 `data` 只有 `chunks,terms,books` |
+| 引用范围 | `read_reference` 传未检索过的 id → 200 信封 + `REFERENCE_FORBIDDEN`，**不带正文** |
+| 错误体 | `POST /api.php` 非法爻值 → 500 `SERVER_ERROR`，不含异常原文、类名、源码路径 |
+| 目录保护 | `kb/`、`src/`、`certs/`、`data/`、`skills/`、`tests/`、`tools/`、`agent-config.local.php`、`agent.php`、`README.md` 直接访问都是 403/404 |
+
+失败时按下面的对照表处理，**不要**把“脚本报红但站点能打开”当成小事。
+
+| 失败项 | 常见原因 | 怎么办 |
+|---|---|---|
+| `/api.php` 返回 HTML 而不是 JSON | WAF / JS challenge 把这三个接口也拦了 | 在主机面板把 `/api.php`、`/tools.php`、`/llm.php` 加白名单，只对这三个路径关 challenge，别关整站 |
+| `stats` 带令牌 500 | 知识库没构建，`kb/index.json` 缺失 | 本地跑 `node tools/build-kb.mjs` 再重新打包上传；或按部署文档把 `kb/` 一起传 |
+| `health` 的 `hasKey=false` | 配置文件没被找到，或 PHP 进程没读权限 | 先确认 `LIUYAO_CONFIG_FILE` 指向的文件存在且 644；再试根目录上一级的 `agent-config.local.php`；最后才考虑放 Web 根并靠 `.htaccess` 拒访 |
+| 目录保护有 200 | `.htaccess` 没生效（Nginx 或 AllowOverride 关了） | 必须在主机面板写 deny 规则；文件权限挡不住 URL 访问 |
+| 任何一项出现 `X-Powered-By` | 入口代码没生效（旧文件残留） | 确认上传的是这次构建的产物，别是主机上的旧 `api.php` |
+
+### B2. 手工验证（自动脚本覆盖不到的部分，5 分钟）
+
+1. **旧入口确实下线**：`https://你的域名/agent.php` 返回 404。若返回 200，从站点根删掉它——它会把请求体里的 `config` 透传给 `LiuyaoAgent`，等于给外部一个换网关的口子（步骤 5 已让代码忽略该参数，但文件本身也不该在线上）。
+2. **限流真的会触发**：临时把 `LIUYAO_MAX_REQ_PER_HOUR_IP=3`，连点几次解卦，确认返回 429 且错误码是 `RATE_LIMITED`，然后改回原值。看到 500/HTML 说明限流路径被 WAF 或错误配置吃掉了。
+3. **工具配额真的会触发**：`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP=5`，一次解卦就能打满，确认 429 `RATE_LIMITED`，改回。
+4. **（可选）预算熔断**：`LIUYAO_MAX_TOKENS_PER_IP_DAY=1000`，一次请求后确认 429 `IP_BUDGET_EXCEEDED` / 503 `BUDGET_EXHAUSTED`。默认值是 `0 = 不限`，所以不设就不会触发，这是有意的。
+5. **日志里没有 key**：随便触发一次 `hasKey=false` 的失败请求，看主机错误日志，确认没有 `Bearer sk-…`、没有 `agent-config.local.php` 的内容。代码只记固定文案与异常摘要。
+6. **浏览器侧**：刷新页面后，`localStorage` / `sessionStorage` / URL 里都不该出现 key 或 token 之外的敏感值（token 只在内存里，TTL 1800s）。
+
+---
+
+## C. 只能由 key 所有者做的事
+
+这几件代码改不了，必须人去网关后台做：
+
+| 动作 | 为什么 | 做完的标志 |
+|---|---|---|
+| **轮换 API Key** | 历史上存在“打包时把 `agent-config.local.php` 一起打进去”的版本，任何拿到过旧 zip 的人都可能已有旧 key | 网关后台生成新 key，旧 key 立即吊销；主机上更新配置后 `health` 仍 `hasKey=true` |
+| 网关侧绑定出口 IP | 就算 key 再次外流，攻击者从别的 IP 用不了 | 网关只允许站点服务器的出口 IP |
+| 网关侧模型白名单 | 防止 key 被拿去跑贵模型 | 只允许这一个 model 名 |
+| 网关侧日预算 | 最后一道账：代码里的预算是本地估算，网关侧的才是真账单 | 设一个能接受的日上限，超了直接拒 |
+| 确认分享过的包 | 旧 zip 可能被转发过 | 明确不再分发旧包；新包按 A 段流程产出 |
+
+---
+
+## D. 已知残余风险（写清楚，别假装没有）
+
+1. **启发式扫描不是 DLP**：`scan-secrets.ps1` 靠模式匹配（`sk-` 前缀、`Bearer`、私钥块、JSON/`.env` 键值），特殊排版或短 key 仍可能漏。它的定位是“拦住常见事故”，不是“证明没有 key”。
+2. **预算 check-then-act 有小竞态**：并发请求可能同时通过预检。要绝对精确得靠网关侧硬预算（C 段）。
+3. **工具内部异常对模型不可自纠正**：`TOOL_FAILED` 是通用文案，模型看不到“缺排盘 / 知识库没建”的区别。这是有意的取舍（异常文案可能带路径）；如需恢复，应加一个显式的“可公开异常”类型，而不是把原文放回信封。
+4. **`liuyao-frontend/src/hooks/useInterpret.ts` 是残留死代码**：它仍在调已废弃的 `/agent.php?action=plan`，当前没有任何模块 import 它。留着会让后来的人以为这条链路还在用；计划在后续清理，清理前**不要**因此把 `agent.php` 传上线。
+5. **配置查找链有两处历史差别已消除**：`LlmProxy` 与 `LiuyaoAgent` 现在都走 `ModelSettings`（`LIUYAO_CONFIG_FILE` → 根上一级 → 根内）。如果线上出现过“health 正常但解卦用错网关”，先确认两边读到的是同一个文件（`ModelSettings::configFile()` 会记录实际路径）。

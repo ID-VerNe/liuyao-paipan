@@ -18,4 +18,6 @@ return [
     'api_key' => 'CHANGE_ME',
     'reasoning_effort' => 'max',
     'max_tokens' => 0, // 0 = 用服务端默认上限（4096，硬顶 8192）
+    'temperature' => 0.3, // 可选，缺省 0.3；只影响上游采样，不影响确定性管线
+    // 'ca_bundle' => '/home/USER/certs/cacert.pem', // 可选；缺省用 Web 根下的 certs/cacert.pem
 ];

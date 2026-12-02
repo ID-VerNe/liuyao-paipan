@@ -52,6 +52,7 @@ function NewPackage([string]$dir) {
         'skills/liuyao/SKILL.md'                       = '# skill'
         'skills/liuyao/references/ruleset.md'          = '# rules'
         'skills/liuyao/references/prompt-template.md'  = '# tpl'
+        'skills/liuyao/references/yongshen.md'         = '# yongshen'
     }
     foreach ($kv in $files.GetEnumerator()) {
         Set-Content -LiteralPath (Join-Path $dir $kv.Key) -Value $kv.Value -NoNewline
@@ -150,6 +151,22 @@ try {
     Check '带 agent.php 的包被拒' ($r.Code -ne 0)
     Check '拒绝原因指向旧入口' ($r.Text -match '不应打包的旧入口')
 
+    Write-Output '=== 旧入口改名副本也要拦住 ==='
+    $pkgAgentCopy = Join-Path $tmp 'pkg-agent-copy'
+    NewPackage $pkgAgentCopy
+    Set-Content -LiteralPath (Join-Path $pkgAgentCopy 'agent.old.php') -Value '<?php // legacy' -NoNewline
+    Set-Content -LiteralPath (Join-Path $pkgAgentCopy 'agent.bak.php') -Value '<?php // legacy' -NoNewline
+    $r = RunVerify $pkgAgentCopy
+    Check '带 agent.old.php / agent.bak.php 的包被拒' ($r.Code -ne 0)
+    Check '拒绝原因列出两个改名副本' (($r.Text -split "`n" | Where-Object { $_ -match '不应打包的旧入口' }).Count -ge 2)
+
+    Write-Output '=== 配置模板不算旧入口 ==='
+    $pkgExample = Join-Path $tmp 'pkg-example'
+    NewPackage $pkgExample
+    Set-Content -LiteralPath (Join-Path $pkgExample 'agent-config.example.php') -Value '<?php return [];' -NoNewline
+    $r = RunVerify $pkgExample
+    Check 'agent-config.example.php 不误判为旧入口' ($r.Code -eq 0)
+
     Write-Output '=== 仓库自检：被跟踪文件里没有疑似真 key ==='
     Push-Location $Root
     try {
@@ -183,7 +200,7 @@ try {
     Set-Content -LiteralPath (Join-Path $fake 'kb\index.json') -Value '{}' -NoNewline
     Set-Content -LiteralPath (Join-Path $fake 'liuyao-frontend\dist\index.html') -Value '<html></html>' -NoNewline
     Copy-Item -LiteralPath (Join-Path $Root 'certs\cacert.pem') -Destination (Join-Path $fake 'certs\cacert.pem')
-    foreach ($rel in @('SKILL.md', 'references\ruleset.md', 'references\prompt-template.md')) {
+    foreach ($rel in @('SKILL.md', 'references\ruleset.md', 'references\prompt-template.md', 'references\yongshen.md')) {
         $target = Join-Path $fake ('skills\liuyao\' + $rel)
         New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
         Copy-Item -LiteralPath (Join-Path $Root ('skills\liuyao\' + $rel)) -Destination $target

@@ -134,6 +134,9 @@ ok($store->consumeRequest($quotaSession['id'], 2)['ok'] === true, '第 1 次请�
 ok($store->consumeRequest($quotaSession['id'], 2)['ok'] === true, '第 2 次请求通过');
 eq('QUOTA_EXCEEDED', $store->consumeRequest($quotaSession['id'], 2)['error'] ?? '', '第 3 次被配额拒绝');
 eq(2, (int)($store->read($quotaSession['id'])['requests'] ?? 0), '被拒的请求不计数');
+// 0 = 不限：会话请求上限同理，不能把 0 当成“每次必超”
+ok($store->consumeRequest($quotaSession['id'], 0)['ok'] === true, '会话请求上限 0 = 不限');
+ok($store->consumeToolCall($quotaSession['id'], 0)['ok'] === true, '会话工具上限 0 = 不限');
 
 // 引用记录
 ok($store->hasRef($session['id'], 12) === false, '未授权引用为 false');
@@ -267,6 +270,21 @@ putenv('LIUYAO_MAX_TOKENS_GLOBAL_DAY');
 // 跨日归零：直接写一个旧日期的计数文件
 Storage::writeJson($qdir . '/ip-' . hash('sha256', '6.6.6.6') . '.json', ['day' => '20000101', 'tokens' => 999]);
 eq(0, $quota->tokensTodayIp('6.6.6.6'), '跨日计数归零');
+
+// 请求类限额同样支持 0 = 不限（不能因为 "0" 是假值就退回默认）
+putenv('LIUYAO_MAX_REQ_PER_HOUR_IP=0');
+putenv('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP=0');
+$envZeroReq = new Quota($secRoot . '/quota-env-zero-req');
+eq(0, $envZeroReq->limit('req_hour_ip'), '环境变量显式 0 生效（IP 小时请求）');
+eq(0, $envZeroReq->limit('tool_req_min_ip'), '环境变量显式 0 生效（工具分钟请求）');
+$unlimitedOk = true;
+for ($i = 0; $i < 10; $i++) {
+    $unlimitedOk = $unlimitedOk && $envZeroReq->consumeRequestIp('7.7.7.7')['ok'] === true;
+    $unlimitedOk = $unlimitedOk && $envZeroReq->consumeToolMinuteIp('7.7.7.7')['ok'] === true;
+}
+ok($unlimitedOk, '0 = 不限：请求维度不会被限流');
+putenv('LIUYAO_MAX_REQ_PER_HOUR_IP');
+putenv('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP');
 
 // 跨小时归零：旧 hour_start 的计数不参与限流
 $hourQuota = new Quota($secRoot . '/quota-hour', ['req_hour_ip' => 2]);

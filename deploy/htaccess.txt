@@ -12,6 +12,7 @@ DirectoryIndex index.html
   RewriteRule ^\.(git|plan)(/|$) - [R=404,L,NC]
   RewriteRule ^(agent-config[^/]*|README\.md|composer\.json|composer\.lock|package\.json|pnpm-lock\.yaml)$ - [R=404,L,NC]
   RewriteRule ^agent\.php$ - [R=404,L,NC]
+  RewriteRule ^agent[-_a-z0-9]*\.php$ - [R=404,L,NC]
   RewriteRule \.md$ - [R=404,L,NC]
 </IfModule>
 
@@ -31,6 +32,8 @@ DirectoryIndex index.html
 </FilesMatch>
 
 <IfModule mod_headers.c>
+  # PHP 版本属于指纹信息：入口代码里已 header_remove，这里再兜一层（覆盖 SAPI / 模块差异）
+  Header always unset X-Powered-By
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set X-Frame-Options "SAMEORIGIN"
