@@ -74,16 +74,6 @@ class LlmProxy
         return trim((string)$this->cfg['api_key']) !== '';
     }
 
-    public function meta(): array
-    {
-        return [
-            'model' => $this->cfg['model'],
-            'reasoning_effort' => $this->cfg['reasoning_effort'],
-            'hasKey' => $this->hasKey(),
-            'base_url' => $this->cfg['base_url'],
-        ];
-    }
-
     /** @return array 上游 OpenAI 兼容 JSON */
     public function chat(array $body): array
     {

@@ -397,6 +397,16 @@ eq(true, $gated->dispatch('read_reference', ['chunk_id' => 1])['ok'] ?? null, '�
 eq('REFERENCE_FORBIDDEN', $gated->dispatch('read_reference', ['chunk_id' => 999])['error'] ?? '', '不存在的 id 同样报禁止（不泄露存在性）');
 eq('BAD_REFERENCE', $gated->dispatch('read_reference', [])['error'] ?? '', '缺 chunk_id 报 BAD_REFERENCE');
 
+// 内部异常只给通用文案：root 下没有知识库索引，read_reference 抛出的原文不能进信封
+$emptyRoot = sys_get_temp_dir() . '/liuyao-no-kb-' . bin2hex(random_bytes(4));
+@mkdir($emptyRoot, 0777, true);
+$brokenService = new ToolService([], $emptyRoot);
+$broken = $brokenService->dispatch('read_reference', ['chunk_id' => 1]);
+eq('TOOL_FAILED', $broken['error'] ?? '', '内部异常回 TOOL_FAILED');
+eq('工具执行失败', $broken['message'] ?? '', '异常信封只用通用文案');
+ok(!preg_match('/Exception|\.php|liuyao-no-kb/', json_encode($broken, JSON_UNESCAPED_UNICODE) ?: ''), '信封不含类名/路径');
+@rmdir($emptyRoot);
+
 // ---------------------------------------------------------------- Done
 echo "========================================\n";
 echo "  通过: {$pass}\n";
