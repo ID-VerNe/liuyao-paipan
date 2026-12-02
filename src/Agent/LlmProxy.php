@@ -20,53 +20,7 @@ class LlmProxy
     public function __construct(?string $root = null)
     {
         $this->root = $root ?: dirname(__DIR__, 2);
-        $local = [];
-        $candidates = [
-            getenv('LIUYAO_CONFIG_FILE') ?: null,
-            dirname($this->root) . '/agent-config.local.php',
-            $this->root . '/agent-config.local.php',
-        ];
-        foreach ($candidates as $localFile) {
-            if ($localFile && is_file($localFile)) {
-                $tmp = include $localFile;
-                if (is_array($tmp)) $local = $tmp;
-                break;
-            }
-        }
-        $pick = function (array $values): string {
-            foreach ($values as $v) {
-                if ($v !== null && trim((string)$v) !== '') return (string)$v;
-            }
-            return '';
-        };
-        $this->cfg = [
-            'base_url' => $pick([
-                getenv('LIUYAO_LLM_BASE') ?: null,
-                $local['base_url'] ?? null,
-                'https://silicon.yuuverne.site/magpie/v1',
-            ]),
-            'model' => $pick([
-                getenv('LIUYAO_LLM_MODEL') ?: null,
-                $local['model'] ?? null,
-                'coarena/gpt-6-luna',
-            ]),
-            'api_key' => $pick([
-                getenv('LIUYAO_LLM_KEY') ?: null,
-                $local['api_key'] ?? null,
-            ]),
-            'reasoning_effort' => $pick([
-                getenv('LIUYAO_LLM_REASONING') ?: null,
-                $local['reasoning_effort'] ?? null,
-                'max',
-            ]),
-            'temperature' => (float)($local['temperature'] ?? 0.3),
-            'max_tokens' => (int)($local['max_tokens'] ?? 0),
-            'ca_bundle' => $pick([
-                getenv('LIUYAO_CA_BUNDLE') ?: null,
-                $local['ca_bundle'] ?? null,
-                $this->root . '/certs/cacert.pem',
-            ]),
-        ];
+        $this->cfg = ModelSettings::load($this->root);
     }
 
     public function hasKey(): bool

@@ -12,7 +12,7 @@
 - PHP **8.1+**（代码使用 `match`、typed properties、`str_starts_with`）
 - 扩展：`curl`、`mbstring`、`openssl`、`json`
 - Apache + `.htaccess`（`mod_rewrite` 推荐）；如果站点是纯 Nginx，需要把 `.htaccess` 的规则改写到 Nginx 配置
-- 可写临时目录（`llm.php` 的 IP 限流文件写在 `sys_get_temp_dir()`）
+- 可写目录（会话、配额、密钥文件），位置由 `LIUYAO_SEC_DIR` 指定，**必须在 Web 根之外**（默认 `sys_get_temp_dir()/liuyao-sec`；指向 Web 根内会直接报错）
 - 上传后目录建议：`755`；文件：`644`
 
 ## 2. 上传
@@ -41,11 +41,13 @@
 
 ## 3. 配置 Key（必须放在 Web 根目录之外）
 
-`LlmProxy` 的查找顺序是：
+`LlmProxy` 与 `LiuyaoAgent` 共用 `src/Agent/ModelSettings.php`，查找顺序一致（第一个存在的文件生效）：
 
 1. 环境变量 `LIUYAO_CONFIG_FILE`（推荐：主机面板里设，值写绝对路径）
 2. **Web 根目录的上一级** `agent-config.local.php`
 3. Web 根目录内的 `agent-config.local.php`（兜底，不推荐）
+
+单个键的顺序：环境变量 > 配置文件 > 内置默认值；运行期由请求传入的配置一律忽略。
 
 最稳妥的做法：
 
@@ -68,6 +70,8 @@ return [
     'api_key' => 'sk-...', // 只在服务端
     'reasoning_effort' => 'max',
     'max_tokens' => 0, // 0 = 用服务端默认上限（4096，硬顶 8192），不是"不限制"
+    'temperature' => 0.3, // 可选
+    // 'ca_bundle' => '/home/USER/certs/cacert.pem', // 可选，缺省用 certs/cacert.pem
 ];
 ```
 
@@ -77,8 +81,8 @@ return [
 
 - 关闭目录列表；
 - 拒绝直接访问 `certs/`、`kb/`、`src/`、`skills/`、`tests/`、`tools/`、`data/`、`liuyao-frontend/`、`.git/`、`.plan/`；
-- 拒绝直接访问任何 `agent-config*`（含 `.php`、`.bak`、`.old` 等变体）、所有 `*.md` 与旧 `agent.php`；
-- 加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`。
+- 拒绝直接访问任何 `agent-config*`（含 `.php`、`.bak`、`.old` 等变体）、所有 `*.md` 与旧入口 `agent.php`（含 `agent.old.php` 之类改名副本）；
+- 加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`，并 `Header always unset X-Powered-By`（入口代码已 `header_remove`，这里再兜一层）。
 
 包内 `index.php` 只做 `302 -> /index.html`，用于兼容仍然优先执行 `index.php` 的旧主机。
 
@@ -142,23 +146,35 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
 ```
 
 - `tools.php` 与 `llm.php` 都是**无状态**的；case 由浏览器持有（只有"检索过哪些参考片段"记在服务端会话里）。
-- 限额都走环境变量：`LIUYAO_MAX_REQ_PER_SESSION`（默认 40）、`LIUYAO_MAX_REQ_PER_HOUR_IP`（默认 60）、`LIUYAO_MAX_TOKENS_PER_IP_DAY`（默认 150000）、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`（默认 1500000）、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）。
+- 限额都走环境变量：`LIUYAO_MAX_REQ_PER_SESSION`（默认 40）、`LIUYAO_MAX_REQ_PER_HOUR_IP`（默认 60）、`LIUYAO_MAX_TOKENS_PER_IP_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）。**任何一项设成 `0` 都表示该维度不限**，不是“回退默认值”。
 - `llm.php` 的 `set_time_limit(240)` 在共享主机上可能被面板限制；如果单次请求被 30/60 秒切断，需要把面板的超时时间调高。
 
 ## 8. 已排除的旧文件
 
-部署包**不包含**旧单轮 `agent.php`。新前端不再调用 `agent.php?action=plan`，只使用 `tools.php` + `llm.php`。
+部署包**不包含**旧单轮 `agent.php`。新前端只使用 `tools.php` + `llm.php`。
+
+`liuyao-frontend/src/hooks/useInterpret.ts` 是残留死代码：它仍在调 `agent.php?action=plan`，但当前没有任何模块 import 它。留着容易让人误以为这条链路还在用；清理前**不要**因为看到它就把 `agent.php` 传上线。
 
 如果线上仍有旧页面在调用 `agent.php`，请先确认它已经下线，再把旧文件从站点根目录移除。
 
 ## 9. 上线后检查清单
 
+逐项版见 [`SECURITY-CHECKLIST.md`](SECURITY-CHECKLIST.md)（含“不满足时怎么办”）。线上复测可以一条命令跑：
+
+```powershell
+pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名
+```
+
+最小人工核对：
+
 - [ ] 首页能打开，排盘正常
-- [ ] `/llm.php?action=health` 返回 `hasKey=true`
+- [ ] `/llm.php?action=health` 只返回 `{"ok":true,"data":{"hasKey":true}}`（无 model / reasoning_effort / base_url）
 - [ ] `/tools.php?action=stats` 带令牌返回 KB 计数（无令牌返回 401）
 - [ ] 问一次「今晚几点出门跑步比较合适」，能看到 tool trace
 - [ ] trace 里出现 `search_references`，最终稿「依据」有 `[S#]`
 - [ ] `audit_draft` 通过后才出现 `submit_report`
-- [ ] 直接访问 `kb/`、`src/`、`certs/`、`agent-config.local.php` 都是 404
+- [ ] 直接访问 `kb/`、`src/`、`certs/`、`agent-config.local.php`、`agent.php` 都是 404
 - [ ] 站点根目录里**没有** `agent-config.local.php`（key 在根目录之外或走 `LIUYAO_CONFIG_FILE`）
+- [ ] 响应头里没有 `X-Powered-By`
 - [ ] 刷新页面后不会把 API Key 写进 localStorage / sessionStorage / URL
+- [ ] 网关侧已完成：旧 key 轮换、出口 IP 绑定、模型白名单、日预算（见 `SECURITY-CHECKLIST.md` C 段）

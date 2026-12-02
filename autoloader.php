@@ -1,5 +1,10 @@
 <?php
 
+// 这个文件会随部署包进 Web 根，可能被直接请求：先抹掉 PHP 版本指纹
+if (!headers_sent()) {
+    header_remove('X-Powered-By');
+}
+
 spl_autoload_register(function ($class) {
     // 正确的命名空间前缀，长度为7
     $prefix = 'LiuYao\\';

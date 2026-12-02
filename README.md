@@ -167,7 +167,13 @@ node tools/build-kb.mjs
 
 ### 模型配置
 
-服务端 OpenAI 兼容配置，优先级：环境变量 > Web 根目录上一级配置 > Web 根目录配置 > 默认值。
+服务端 OpenAI 兼容配置。`LlmProxy` 与 `LiuyaoAgent` 共用 `src/Agent/ModelSettings.php` 这一套查找链，配置文件按下面顺序找，**第一个存在的文件生效**：
+
+1. 环境变量 `LIUYAO_CONFIG_FILE` 指向的文件
+2. Web 根目录的上一级 `agent-config.local.php`
+3. Web 根目录内的 `agent-config.local.php`
+
+单个键的取值顺序：环境变量 > 配置文件 > 默认值。
 
 ```php
 <?php
@@ -177,6 +183,8 @@ return [
     'api_key' => 'sk-...',       // 只放服务端
     'reasoning_effort' => 'max',
     'max_tokens' => 0,           // 0 = 用默认上限 4096；服务端硬上限 8192
+    'temperature' => 0.3,        // 可选
+    'ca_bundle' => '/path/to/cacert.pem', // 可选，缺省用 certs/cacert.pem
 ];
 ```
 
@@ -188,7 +196,7 @@ return [
 
 - `LIUYAO_SESSION_SECRET`：会话令牌签名密钥，至少 32 个字符；不设置时自动生成到下方安全数据目录，只生成一次。
 - `LIUYAO_SEC_DIR`：会话、配额与密钥文件的存放目录，**必须在 Web 根目录之外**（默认 `sys_get_temp_dir()/liuyao-sec`，若指向 Web 根内会直接报错）。Web 根判定依赖 `$_SERVER['DOCUMENT_ROOT']`；CLI 下该值不存在时不做此项校验，部署时请确保目录本身在站点根之外。
-- 配额可用 `LIUYAO_MAX_REQ_PER_HOUR_IP`、`LIUYAO_MAX_REQ_PER_SESSION`、`LIUYAO_MAX_TOKENS_PER_IP_DAY`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`、`LIUYAO_MAX_MINT_PER_HOUR_IP` 调整。两个日 token 预算默认 `0`（不限）；只有显式设置正数时才启用本地熔断，`0` 不会被当成“未设置”。
+- 配额可用 `LIUYAO_MAX_REQ_PER_HOUR_IP`、`LIUYAO_MAX_REQ_PER_SESSION`、`LIUYAO_MAX_TOKENS_PER_IP_DAY`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`、`LIUYAO_MAX_MINT_PER_HOUR_IP`、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION` 调整。**值为 `0` 表示该维度不限**（所有维度统一，不会被当成“未设置”而回退默认值）；日 token 预算默认就是 `0`，只有显式设置正数时才启用本地熔断。
 - 多机部署时各机器独立计数与密钥；当前部署形态是单虚拟主机。
 
 
@@ -211,7 +219,7 @@ cd ..
 pwsh -File deploy/build.ps1
 ```
 
-产物是 `deploy/public_html/` 与 `deploy/liuyao-agent-public_html.zip`。上传、Key 放置、`.htaccess`、WAF 与冒烟测试详见 [`deploy/DEPLOY.md`](deploy/DEPLOY.md)。
+产物是 `deploy/public_html/` 与 `deploy/liuyao-agent-public_html.zip`。上传、Key 放置、`.htaccess`、WAF 与冒烟测试详见 [`deploy/DEPLOY.md`](deploy/DEPLOY.md)；上线前/后的逐项核对见 [`deploy/SECURITY-CHECKLIST.md`](deploy/SECURITY-CHECKLIST.md)，线上复测可直接跑 `pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名`。
 
 打包**不包含任何密钥**：包内只有 `agent-config.example.php`。上传后把 key 配到站点根目录之外（`LIUYAO_CONFIG_FILE` 或根目录上一级），`build.ps1` 结束前会跑 `tools/verify-package.ps1`，包里有配置文件或疑似密钥就直接失败。
 

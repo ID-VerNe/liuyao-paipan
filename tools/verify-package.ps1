@@ -19,7 +19,8 @@ param(
         'api.php', 'tools.php', 'llm.php', 'autoloader.php',
         'kb/chunks.json', 'kb/index.json', 'data/gua.json',
         'certs/cacert.pem', 'skills/liuyao/SKILL.md',
-        'skills/liuyao/references/ruleset.md', 'skills/liuyao/references/prompt-template.md'
+        'skills/liuyao/references/ruleset.md', 'skills/liuyao/references/prompt-template.md',
+        'skills/liuyao/references/yongshen.md'
     )
 )
 
@@ -63,9 +64,11 @@ Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyCont
     } |
     ForEach-Object { $problems.Add("不应打包的敏感文件：" + $_.FullName.Substring($root.Length).TrimStart('\', '/')) }
 
-# 2b) 不能带旧入口 agent.php（它会把请求体里的 config 透传给 LiuyaoAgent，等于开一个换网关的口子）
+# 2b) 不能带旧入口（它会把请求体里的 config 透传给 LiuyaoAgent，等于开一个换网关的口子）。
+#     按 agent*.php 匹配，改名副本（agent.old.php / agent.bak.php）也能拦住；
+#     agent-config* 属于配置文件，由规则 1 单独处理。
 Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -eq 'agent.php' } |
+    Where-Object { $_.Name -like 'agent*.php' -and $_.Name -notlike 'agent-config*' } |
     ForEach-Object { $problems.Add("不应打包的旧入口：" + $_.FullName.Substring($root.Length).TrimStart('\', '/')) }
 
 # 3) 必需文件

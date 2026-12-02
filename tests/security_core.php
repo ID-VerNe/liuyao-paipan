@@ -268,6 +268,21 @@ putenv('LIUYAO_MAX_TOKENS_GLOBAL_DAY');
 Storage::writeJson($qdir . '/ip-' . hash('sha256', '6.6.6.6') . '.json', ['day' => '20000101', 'tokens' => 999]);
 eq(0, $quota->tokensTodayIp('6.6.6.6'), '跨日计数归零');
 
+// 请求类限额同样支持 0 = 不限（不能因为 "0" 是假值就退回默认）
+putenv('LIUYAO_MAX_REQ_PER_HOUR_IP=0');
+putenv('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP=0');
+$envZeroReq = new Quota($secRoot . '/quota-env-zero-req');
+eq(0, $envZeroReq->limit('req_hour_ip'), '环境变量显式 0 生效（IP 小时请求）');
+eq(0, $envZeroReq->limit('tool_req_min_ip'), '环境变量显式 0 生效（工具分钟请求）');
+$unlimitedOk = true;
+for ($i = 0; $i < 10; $i++) {
+    $unlimitedOk = $unlimitedOk && $envZeroReq->consumeRequestIp('7.7.7.7')['ok'] === true;
+    $unlimitedOk = $unlimitedOk && $envZeroReq->consumeToolMinuteIp('7.7.7.7')['ok'] === true;
+}
+ok($unlimitedOk, '0 = 不限：请求维度不会被限流');
+putenv('LIUYAO_MAX_REQ_PER_HOUR_IP');
+putenv('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP');
+
 // 跨小时归零：旧 hour_start 的计数不参与限流
 $hourQuota = new Quota($secRoot . '/quota-hour', ['req_hour_ip' => 2]);
 Storage::writeJson($secRoot . '/quota-hour/ip-' . hash('sha256', '11.11.11.11') . '.json', ['hour_start' => time() - 7200, 'hour_count' => 99]);
