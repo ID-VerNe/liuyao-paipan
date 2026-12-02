@@ -5,6 +5,7 @@ export interface ResultSkeletonProps {
 export default function ResultSkeleton({ waitSeconds = 0 }: ResultSkeletonProps) {
   return (
     <div className="space-y-6">
+      {/* role=status 仅作语义锚点；实际加载播报由 HomePage 的单一 sr-only live region 承担。 */}
       <p role="status" aria-live="off" className="text-center text-sm text-text-secondary">
         <span>正在排盘，请稍候。</span>
         {waitSeconds >= 3 && <span aria-hidden="true"> 已等待 {waitSeconds} 秒。</span>}
