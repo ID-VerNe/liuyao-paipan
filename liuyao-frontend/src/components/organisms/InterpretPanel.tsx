@@ -222,7 +222,7 @@ export default function InterpretPanel({
           >
             {startLabel}
           </button>
-          {hasResult && status !== 'aborted' && (
+          {hasResult && status === 'done' && (
             <button
               type="button"
               onClick={handleCopy}
@@ -300,7 +300,7 @@ export default function InterpretPanel({
             {audit.checks && (
               <ul className="space-y-0.5">
                 {audit.checks.map((c) => (
-                  <li key={c.name}>{c.ok ? '✓' : '✗'} {AUDIT_LABELS[c.name] ?? c.name}：{c.detail}</li>
+                  <li key={c.name}>{c.ok ? '✓' : '✗'} {AUDIT_LABELS[c.name] ?? '校验'}：{c.detail}</li>
                 ))}
               </ul>
             )}

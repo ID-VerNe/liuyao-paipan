@@ -18,7 +18,8 @@ function messageForError(err: unknown): string {
     if (status === '502') return '服务暂时不可用（502）。请检查网络后重试，或先查看示例数据。';
     if (status) return `排盘服务返回 ${status}。请稍后重试，或先查看示例数据。`;
     if (err.message.includes('Failed to fetch')) return '无法连接排盘服务。请检查网络后重试，或先查看示例数据。';
-    return err.message;
+    console.error('[divination]', err);
+    return '排盘服务暂时不可用，请稍后重试，或先查看示例数据。';
   }
   return '未知错误，请稍后重试。';
 }
