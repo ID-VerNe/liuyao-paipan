@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentCase, AgentTraceItem, AuditResult, EvidenceSnippet, InterpretStatus, PlanMeta } from '../types/agent';
 import type { AgentRunRequest, AgentRunState } from '../agent/loop';
 import { addUserAnswer, runAgent } from '../agent/loop';
@@ -41,6 +41,11 @@ export function useAgent(): UseAgentReturn {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const resumeRef = useRef<AgentRunState | null>(null);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
 
   const reset = useCallback(() => {
     abortRef.current?.abort();
@@ -156,7 +161,7 @@ export function useAgent(): UseAgentReturn {
     const state = resumeRef.current;
     if (!state) return;
     resumeRef.current = null;
-    addUserAnswer(state, answer, category);
+    addUserAnswer(state, answer, category, !category);
     await execute(state.req, state);
   }, [execute]);
 
