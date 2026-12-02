@@ -16,6 +16,7 @@ import SiteHeader from './SiteHeader';
 import SiteFooter from './SiteFooter';
 import HistoryDialog from './HistoryDialog';
 import ResultActions from './ResultActions';
+import ResultSkeleton from './ResultSkeleton';
 import { AboutDialog, GlossaryDialog, PrivacyDialog } from './InfoDialogs';
 import Icon from '../atoms/Icon';
 
@@ -189,7 +190,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setInterpretStatus('idle');
     setDialog(null);
     requestedCoinsRef.current = entry.coins;
-    lastSavedRef.current = `${entry.result.time}|${entry.result.bengua.name}|${entry.result.biangua.name}|${entry.question}`;
+    lastSavedRef.current = `${entry.result.time}|${entry.result.bengua.name}|${entry.result.biangua.name}|${entry.question.trim()}`;
     setRestoreVersion((value) => value + 1);
     restore(entry.result, entry.coins);
   }, [restore]);
@@ -293,10 +294,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
         )}
 
         {loading && !effectiveResult && (
-          <div className="space-y-4 py-16 text-center">
-            <div className="inline-block h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent motion-reduce:animate-none" aria-hidden="true" />
-            <p className="text-text-secondary">正在排盘...</p>
-          </div>
+          <ResultSkeleton />
         )}
 
         {error && !effectiveResult && (
@@ -366,13 +364,6 @@ export default function HomePage({ result: propResult }: HomePageProps) {
           </div>
         )}
 
-        {loading && effectiveResult && (
-          <div className="py-1 text-center">
-            <span className="mr-2 inline-block h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" aria-hidden="true" />
-            <span className="align-middle text-sm text-text-secondary">重新排盘中...</span>
-          </div>
-        )}
-
         {effectiveResult && (
           <>
             {!useFallback && (
@@ -438,6 +429,11 @@ export default function HomePage({ result: propResult }: HomePageProps) {
               onShare={handleShare}
               onRecast={handleRetry}
             />
+            {loading && effectiveResult && !useFallback && (
+              <p role="status" className="rounded-card border border-border/70 bg-background/50 px-4 py-3 text-center text-xs leading-6 text-text-secondary">
+                正在重新排盘，仍显示上一次盘面（{effectiveResult.time}）…
+              </p>
+            )}
 
             {useFallback ? (
               <section className="rounded-card border border-amber-200 bg-amber-50 p-5 text-sm leading-7 text-amber-900">

@@ -14,7 +14,7 @@ export default function HexagramCard({ data }: HexagramCardProps) {
       <HexagramSymbol upper={data.upperSymbol} lower={data.lowerSymbol} />
       <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm font-semibold text-text">
         <span>{data.gongwei}</span>
-        {data.extra && <span>{data.extra}</span>}
+        {data.extra && data.extra.trim() !== data.name.trim() && <span>{data.extra}</span>}
         <span>五行：{data.wuxing}</span>
       </div>
     </div>

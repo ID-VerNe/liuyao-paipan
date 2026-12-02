@@ -34,8 +34,9 @@ export default function ResultActions({
           <button
             type="button"
             onClick={onCopy}
+            disabled={loading}
             title="包含排盘、问题与已完成的解卦稿"
-            className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-6 py-3 text-sm font-semibold text-white shadow-action transition-colors hover:bg-primary-hover active:scale-[0.98] motion-reduce:transform-none sm:w-auto"
+            className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-6 py-3 text-sm font-semibold text-white shadow-action transition-colors hover:bg-primary-hover active:scale-[0.98] motion-reduce:transform-none disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
           >
             <Icon name={copied ? 'check' : 'copy'} size={16} />
             {copied ? '已复制' : '复制全部'}
@@ -45,7 +46,8 @@ export default function ResultActions({
           <button
             type="button"
             onClick={onShare}
-            className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-6 py-3 text-sm font-semibold text-text-secondary transition-colors hover:border-primary hover:text-primary sm:w-auto"
+            disabled={loading}
+            className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-6 py-3 text-sm font-semibold text-text-secondary transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
           >
             <Icon name="share" size={16} />
             {shareState === 'copied'
