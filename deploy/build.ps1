@@ -58,7 +58,7 @@ Copy-Item -LiteralPath $exampleConfig -Destination (Join-Path $outDir 'agent-con
 Copy-Item -LiteralPath (Join-Path $deployDir 'htaccess.txt') -Destination (Join-Path $outDir '.htaccess') -Force
 
 # 6) 基本校验
-$phpFiles = Get-ChildItem -Path $outDir -Filter *.php -File
+$phpFiles = Get-ChildItem -Path $outDir -Filter *.php -File -Recurse
 foreach ($php in $phpFiles) {
     $null = & php -l $php.FullName
     if ($LASTEXITCODE -ne 0) { throw "PHP 语法检查失败：$($php.Name)" }
@@ -77,6 +77,9 @@ Write-Host "PHP 文件数：$($phpFiles.Count)"
 Write-Host "站点文件总大小：$([math]::Round((Get-ChildItem $outDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 2)) MB"
 
 # 7) 打包（tar -a 在 Windows 上生成 zip，能包含 .htaccess）
+if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+    throw 'Windows 上没有 tar.exe，无法打包（Win10 1803+ 自带；也可手动压缩 public_html）'
+}
 Push-Location $deployDir
 try {
     & tar.exe -a -c -f $zipPath 'public_html'

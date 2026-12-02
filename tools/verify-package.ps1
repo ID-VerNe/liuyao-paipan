@@ -3,8 +3,8 @@
   校验部署包（deploy/public_html）是否可以上传。
 
   只做“不该带的东西没带、该带的东西带了”这类硬检查：
-    - 不许有 agent-config.local.php（或任何 *.local.php 配置文件）
-    - 不许有 zip / 私钥文件
+    - 不许有 agent-config.local.php（或任何 *.local.php / agent-config*.php / 其备份副本）
+    - 不许有 zip / 私钥文件（certs/ 下的 CA 根证书包是必需的，单独放行）
     - 不许出现疑似密钥（调用 tools/scan-secrets.ps1）
     - 必需入口与运行时文件都在
 
@@ -16,7 +16,9 @@ param(
     [string[]]$Require = @(
         'index.html', 'index.php', '.htaccess',
         'api.php', 'tools.php', 'llm.php', 'autoloader.php',
-        'kb/chunks.json', 'kb/index.json', 'data/gua.json'
+        'kb/chunks.json', 'kb/index.json', 'data/gua.json',
+        'certs/cacert.pem', 'skills/liuyao/SKILL.md',
+        'skills/liuyao/references/ruleset.md', 'skills/liuyao/references/prompt-template.md'
     )
 )
 
@@ -37,14 +39,27 @@ Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyCont
         $_.Name -ne 'agent-config.example.php' -and (
             $_.Name -eq 'agent-config.local.php' -or
             $_.Name -like '*.local.php' -or
-            $_.Name -like 'agent-config*.php'
+            $_.Name -like 'agent-config*'   # 含 .bak / .old / .php 等所有备份与变体
         )
     } |
     ForEach-Object { $problems.Add("不应打包的配置文件：" + $_.FullName.Substring($root.Length).TrimStart('\', '/')) }
 
-# 2) 不许带压缩包 / 私钥文件
+# 2) 不许带压缩包 / 私钥文件。
+#    certs/*.pem 是运行时必需的 CA 根证书包（Mozilla 公开根证书，不含私钥），单独放行；
+#    但里面只要出现私钥块就照样拒绝。
 Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in @('.zip', '.7z', '.rar', '.pem', '.key', '.pfx', '.p12') } |
+    Where-Object {
+        if ($_.Extension -in @('.zip', '.7z', '.rar', '.key', '.pfx', '.p12')) { return $true }
+        if ($_.Extension -eq '.pem') {
+            $rel = $_.FullName.Substring($root.Length).TrimStart('\', '/').Replace('\', '/')
+            if ($rel -notlike 'certs/*') { return $true }
+            $hasPrivate = (Get-Content -LiteralPath $_.FullName -TotalCount 40 -ErrorAction SilentlyContinue |
+                Select-String -Pattern 'PRIVATE KEY' -Quiet)
+            if ($hasPrivate) { return $true }
+            return $false
+        }
+        return $false
+    } |
     ForEach-Object { $problems.Add("不应打包的敏感文件：" + $_.FullName.Substring($root.Length).TrimStart('\', '/')) }
 
 # 3) 必需文件

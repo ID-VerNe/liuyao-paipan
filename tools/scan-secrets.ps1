@@ -24,7 +24,9 @@ $rules = @(
     @{ Name = 'sk- 前缀密钥'; Regex = 'sk-[A-Za-z0-9_\-]{16,}' },
     @{ Name = 'AWS access key'; Regex = 'AKIA[0-9A-Z]{16}' },
     @{ Name = '私钥块'; Regex = '-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----' },
-    @{ Name = '硬编码 api_key 赋值'; Regex = '(?i)api[_-]?key\s*(?:=>|=|:)\s*["''][^"''\r\n]{12,}["'']' },
+    @{ Name = '硬编码 api_key 赋值'; Regex = '(?i)api[_-]?key["'']?\s*(?:=>|=|:)\s*["'']?[A-Za-z0-9_\-\.]{12,}' },
+    @{ Name = 'JSON 里的 api_key'; Regex = '(?i)"(?:api[_-]?key|secret|token)"\s*:\s*"[^"]{12,}"' },
+    @{ Name = 'env 风格密钥赋值'; Regex = '(?im)^\s*(?:export\s+)?[A-Z0-9_]*(?:APIKEY|API_KEY|SECRET|_TOKEN|KEY)\s*=\s*["'']?[A-Za-z0-9_\-\.]{20,}["'']?\s*$' },
     @{ Name = '硬编码 Bearer token'; Regex = 'Bearer\s+[A-Za-z0-9\-_\.]{24,}' }
 )
 
@@ -56,7 +58,9 @@ function CollectFiles([string[]]$paths) {
         } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
             $files.Add((Resolve-Path -LiteralPath $p).Path)
         } else {
-            Write-Output "[warn] 路径不存在，已跳过：$p"
+            # 路径写错时必须失败：静默跳过等于 CI 里跑了一次空扫描
+            Write-Output "[FAIL] 路径不存在：$p（拼错了？还是被删了？）"
+            exit 2
         }
     }
     return $files
@@ -74,8 +78,10 @@ if ($Path.Count -gt 0) {
         Pop-Location
     }
     if ($tracked.Count -eq 0) {
-        Write-Output '[warn] git ls-files 没返回文件，退化为扫描工作区'
-        $files = CollectFiles @($root)
+        # 不回退到“全量递归”：那会把未跟踪的本地配置（真 key）也扫进来，
+        # 既可能误伤，也可能让扫描器读到不该读的文件
+        Write-Output '[FAIL] git ls-files 没有返回文件，请用 -Path 显式指定扫描范围'
+        exit 2
     } else {
         foreach ($rel in $tracked) {
             $full = Join-Path $root $rel

@@ -67,7 +67,7 @@ return [
     'model' => 'coarena/gpt-6-luna',
     'api_key' => 'sk-...', // 只在服务端
     'reasoning_effort' => 'max',
-    'max_tokens' => 0, // 0 = 不限制输出
+    'max_tokens' => 0, // 0 = 用服务端默认上限（4096，硬顶 8192），不是"不限制"
 ];
 ```
 
@@ -77,7 +77,7 @@ return [
 
 - 关闭目录列表；
 - 拒绝直接访问 `certs/`、`kb/`、`src/`、`skills/`、`tests/`、`tools/`、`data/`、`liuyao-frontend/`、`.git/`、`.plan/`；
-- 拒绝直接访问 `agent-config.local.php`、所有 `*.md` 与旧 `agent.php`；
+- 拒绝直接访问任何 `agent-config*`（含 `.php`、`.bak`、`.old` 等变体）、所有 `*.md` 与旧 `agent.php`；
 - 加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`。
 
 包内 `index.php` 只做 `302 -> /index.html`，用于兼容仍然优先执行 `index.php` 的旧主机。

@@ -35,8 +35,9 @@ function Check([string]$name, [bool]$cond) {
 }
 
 function NewPackage([string]$dir) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'kb') | Out-Null
-    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'data') | Out-Null
+    foreach ($d in @('kb', 'data', 'certs', 'skills\liuyao\references')) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir $d) | Out-Null
+    }
     $files = @{
         'index.html'      = '<html></html>'
         'index.php'       = "<?php header('Location: /index.html');"
@@ -48,10 +49,15 @@ function NewPackage([string]$dir) {
         'kb/chunks.json'  = '{}'
         'kb/index.json'   = '{}'
         'data/gua.json'   = '{"gua":[]}'
+        'skills/liuyao/SKILL.md'                       = '# skill'
+        'skills/liuyao/references/ruleset.md'          = '# rules'
+        'skills/liuyao/references/prompt-template.md'  = '# tpl'
     }
     foreach ($kv in $files.GetEnumerator()) {
         Set-Content -LiteralPath (Join-Path $dir $kv.Key) -Value $kv.Value -NoNewline
     }
+    # 真实的 CA 根证书包（Mozilla 公开根证书，被打包且运行时必需）
+    Copy-Item -LiteralPath (Join-Path $Root 'certs\cacert.pem') -Destination (Join-Path $dir 'certs\cacert.pem')
 }
 
 function RunVerify([string]$dir) {
@@ -74,21 +80,51 @@ try {
     Remove-Item -LiteralPath (Join-Path $pkg 'agent-config.local.php')
 
     Write-Output '=== 包里混进私钥 / 压缩包 ==='
-    Set-Content -LiteralPath (Join-Path $pkg 'certs\server.key') -Value 'not-a-key' -NoNewline -ErrorAction SilentlyContinue
-    if (-not (Test-Path (Join-Path $pkg 'certs'))) {
-        New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'certs') | Out-Null
-        Set-Content -LiteralPath (Join-Path $pkg 'certs\server.key') -Value 'not-a-key' -NoNewline
-    }
+    Set-Content -LiteralPath (Join-Path $pkg 'certs\server.key') -Value 'not-a-key' -NoNewline
     $r = RunVerify $pkg
     Check '带 .key 文件的包被拒' ($r.Code -ne 0)
     Remove-Item -LiteralPath (Join-Path $pkg 'certs\server.key')
-    Remove-Item -LiteralPath (Join-Path $pkg 'certs')
 
-    Write-Output '=== 包里混进真 key ==='
+    # CA 根证书包必须放行（否则线上 TLS 直接断）
+    $r = RunVerify $pkg
+    Check 'certs/cacert.pem 不被误杀' ($r.Code -eq 0)
+
+    # certs/ 之外的 pem 仍然可疑
+    Set-Content -LiteralPath (Join-Path $pkg 'stray.pem') -Value 'not-a-cert' -NoNewline
+    $r = RunVerify $pkg
+    Check 'certs/ 之外的 .pem 被拒' ($r.Code -ne 0)
+    Remove-Item -LiteralPath (Join-Path $pkg 'stray.pem')
+
+    # certs/ 里塞私钥照样拒
+    Copy-Item -LiteralPath (Join-Path $pkg 'certs\cacert.pem') -Destination (Join-Path $pkg 'certs\leak.pem')
+    Add-Content -LiteralPath (Join-Path $pkg 'certs\leak.pem') -Value ('-----BEGIN ' + 'RSA PRIVATE KEY-----')
+    $r = RunVerify $pkg
+    Check 'certs/ 里带私钥块被拒' ($r.Code -ne 0)
+    Remove-Item -LiteralPath (Join-Path $pkg 'certs\leak.pem')
+
+    Write-Output '=== 配置文件的各种变体 ==='
+    Copy-Item -LiteralPath (Join-Path $Root 'deploy\agent-config.example.php') -Destination (Join-Path $pkg 'agent-config.local.php.bak')
+    $r = RunVerify $pkg
+    Check 'agent-config.local.php.bak 被拒' ($r.Code -ne 0)
+    Remove-Item -LiteralPath (Join-Path $pkg 'agent-config.local.php.bak')
+
+    Write-Output '=== 包里混进真 key（多种写法）==='
     Add-Content -LiteralPath (Join-Path $pkg 'tools.php') -Value "`n// const K = '$fakeKey';"
     $r = RunVerify $pkg
     Check '带 sk- 真 key 的包被拒' ($r.Code -ne 0)
     Check '拒绝原因里出现 [HIT]' ($r.Text -match '\[HIT\]')
+
+    $pkgJson = Join-Path $tmp 'pkg-json'
+    NewPackage $pkgJson
+    Set-Content -LiteralPath (Join-Path $pkgJson 'conf.json') -Value ('{' + '"api_key"' + ': "' + $fakeKey + '"}') -NoNewline
+    $r = RunVerify $pkgJson
+    Check 'JSON 里的 api_key 被扫出' ($r.Code -ne 0)
+
+    $pkgEnv = Join-Path $tmp 'pkg-env'
+    NewPackage $pkgEnv
+    Set-Content -LiteralPath (Join-Path $pkgEnv '.env') -Value ('LIUYAO_LLM_KEY=' + $fakeKey) -NoNewline
+    $r = RunVerify $pkgEnv
+    Check '.env 风格的 key 被扫出' ($r.Code -ne 0)
 
     Write-Output '=== 测试用 dummy key 不误报 ==='
     $pkgDummy = Join-Path $tmp 'pkg-dummy'
@@ -116,6 +152,10 @@ try {
     Check '仓库扫描通过（exit 0）' ($LASTEXITCODE -eq 0)
     Check '仓库扫描确实扫到了文件' (($repoScan -join "`n") -match '扫描文件 [1-9]')
 
+    Write-Output '=== 扫描器：路径写错不能静默通过 ==='
+    $badScan = & pwsh -NoProfile -File $scan -Path (Join-Path $tmp 'no-such-dir') 2>&1
+    Check '不存在的路径 -> exit 2' ($LASTEXITCODE -eq 2)
+
     Write-Output '=== 端到端构建（合成根目录，不需要真 kb/ 与前端 dist）==='
     $fake = Join-Path $tmp 'fake-root'
     foreach ($d in @('deploy', 'tools', 'src', 'data', 'certs', 'kb', 'skills', 'liuyao-frontend\dist')) {
@@ -134,6 +174,12 @@ try {
     Set-Content -LiteralPath (Join-Path $fake 'kb\chunks.json') -Value '{}' -NoNewline
     Set-Content -LiteralPath (Join-Path $fake 'kb\index.json') -Value '{}' -NoNewline
     Set-Content -LiteralPath (Join-Path $fake 'liuyao-frontend\dist\index.html') -Value '<html></html>' -NoNewline
+    Copy-Item -LiteralPath (Join-Path $Root 'certs\cacert.pem') -Destination (Join-Path $fake 'certs\cacert.pem')
+    foreach ($rel in @('SKILL.md', 'references\ruleset.md', 'references\prompt-template.md')) {
+        $target = Join-Path $fake ('skills\liuyao\' + $rel)
+        New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Root ('skills\liuyao\' + $rel)) -Destination $target
+    }
 
     $buildOut = & pwsh -NoProfile -File (Join-Path $fake 'deploy\build.ps1') -Root $fake 2>&1
     $pkgOut = Join-Path $fake 'deploy\public_html'
