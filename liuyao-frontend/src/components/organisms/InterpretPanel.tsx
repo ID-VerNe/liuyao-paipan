@@ -131,7 +131,7 @@ export default function InterpretPanel({
   }, [busy, status, running, stop, question, chart, gender, start]);
 
   const handleCopy = useCallback(() => {
-    if (!markdown) return;
+    if (!markdown || busy) return;
     void copyText(markdown).then(() => {
       setCopyError(false);
       setCopied(true);
@@ -140,7 +140,7 @@ export default function InterpretPanel({
       setCopyError(true);
       setTimeout(() => setCopyError(false), 1800);
     });
-  }, [markdown]);
+  }, [markdown, busy]);
 
   const handleContinue = useCallback(() => {
     const text = answer.trim();
@@ -236,7 +236,8 @@ export default function InterpretPanel({
             <button
               type="button"
               onClick={handleCopy}
-              className={`flex min-h-11 items-center gap-2 rounded-full border px-4 py-2.5 text-sm transition-colors ${
+              disabled={busy}
+              className={`flex min-h-11 items-center gap-2 rounded-full border px-4 py-2.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                 copyError
                   ? 'border-red-200 bg-red-50 text-red-700'
                   : 'border-border text-text-secondary hover:border-primary hover:text-primary'

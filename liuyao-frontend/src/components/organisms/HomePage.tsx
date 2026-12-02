@@ -261,6 +261,20 @@ export default function HomePage({ result: propResult }: HomePageProps) {
         onHistory={() => setDialog('history')}
         onGlossary={() => setDialog('glossary')}
       />
+      {/* 单一 live region：放在 aria-busy 容器外，避免加载播报被推迟到 busy 结束。 */}
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {loading
+          ? effectiveResult
+            ? '正在重新排盘，仍显示上一次盘面。'
+            : '正在排盘。'
+          : error
+            ? ''
+            : useFallback
+              ? '已显示示例数据。'
+              : effectiveResult
+                ? '排盘完成，可以查看本卦、变卦与六爻详情。'
+                : ''}
+      </p>
 
       <main
         id="main"
@@ -277,18 +291,6 @@ export default function HomePage({ result: propResult }: HomePageProps) {
           </p>
           <div className="mx-auto mt-6 h-1 w-16 bg-primary" />
         </div>
-
-        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {loading
-            ? '正在排盘。'
-            : error
-              ? ''
-              : useFallback
-                ? '已显示示例数据。'
-                : effectiveResult
-                  ? '排盘完成，可以查看本卦、变卦与六爻详情。'
-                  : ''}
-        </p>
 
         {useFallback && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -442,8 +444,9 @@ export default function HomePage({ result: propResult }: HomePageProps) {
               onRecast={handleRetry}
             />
             {loading && effectiveResult && !useFallback && (
-              <p role="status" className="rounded-card border border-border/70 bg-background/50 px-4 py-3 text-center text-xs leading-6 text-text-secondary">
-                正在重新排盘，仍显示上一次盘面（{effectiveResult.time}）…{waitSeconds >= 3 ? ` 已等待 ${waitSeconds} 秒。` : ''}
+              <p role="status" aria-live="off" className="rounded-card border border-border/70 bg-background/50 px-4 py-3 text-center text-xs leading-6 text-text-secondary">
+                <span>正在重新排盘，仍显示上一次盘面（{effectiveResult.time}）…</span>
+                {waitSeconds >= 3 && <span aria-hidden="true"> 已等待 {waitSeconds} 秒。</span>}
               </p>
             )}
 
