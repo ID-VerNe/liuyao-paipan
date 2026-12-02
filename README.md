@@ -196,7 +196,7 @@ return [
 
 - `LIUYAO_SESSION_SECRET`：会话令牌签名密钥，至少 32 个字符；不设置时自动生成到下方安全数据目录，只生成一次。
 - `LIUYAO_SEC_DIR`：会话、配额与密钥文件的存放目录，**必须在 Web 根目录之外**（默认 `sys_get_temp_dir()/liuyao-sec`，若指向 Web 根内会直接报错）。Web 根判定依赖 `$_SERVER['DOCUMENT_ROOT']`；CLI 下该值不存在时不做此项校验，部署时请确保目录本身在站点根之外。
-- 配额可用 `LIUYAO_MAX_REQ_PER_HOUR_IP`、`LIUYAO_MAX_REQ_PER_SESSION`、`LIUYAO_MAX_TOKENS_PER_IP_DAY`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`、`LIUYAO_MAX_MINT_PER_HOUR_IP`、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION` 调整。**值为 `0` 表示该维度不限**（所有维度统一，不会被当成“未设置”而回退默认值）；日 token 预算默认就是 `0`，只有显式设置正数时才启用本地熔断。
+- 配额可用 `LIUYAO_MAX_REQ_PER_HOUR_IP`、`LIUYAO_MAX_REQ_PER_SESSION`、`LIUYAO_MAX_TOKENS_PER_IP_DAY`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`、`LIUYAO_MAX_MINT_PER_HOUR_IP`、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION` 调整。这些**计数/预算类**维度值为 `0` 表示不限（不会被当成“未设置”而回退默认值），日 token 预算默认就是 `0`。注意请求体的硬上限（`LIUYAO_MAX_INPUT_CHARS`、`LIUYAO_MAX_MESSAGES`、`LIUYAO_MAX_TOOLS`、`LIUYAO_MAX_TOOL_PAYLOAD_BYTES`、`LIUYAO_MAX_OUTPUT_TOKENS`）不是“额度”，设 0 只会把上限卡死，不要拿来关限制。
 - 多机部署时各机器独立计数与密钥；当前部署形态是单虚拟主机。
 
 

@@ -18,7 +18,7 @@
 
 ```powershell
 pwsh -File tests/security_package.ps1     # 打包与扫描器的自动化测试
-pwsh -File tests/security_core.php
+php tests/security_core.php
 php tests/test_cases.php
 php tests/verify_64gua.php
 php tests/verify_classic_cases.php
@@ -54,7 +54,7 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名
 pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
 ```
 
-脚本只发 GET 与一次故意非法的 `POST /api.php`，**不向 `/llm.php` 发任何请求**，所以不消耗模型额度。它检查 24 项：
+脚本只发 GET 与一次故意非法的 `POST /api.php`；对 `/llm.php` 只做 `GET ?action=health`，**不 POST 任何请求**，所以不消耗模型额度。它检查 24 项核心断言（另加 11 条受保护路径检查，默认开启，本地自测可用 `-SkipPathChecks` 跳过）：
 
 | 组 | 检查 |
 |---|---|

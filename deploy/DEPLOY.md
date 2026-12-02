@@ -146,7 +146,7 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
 ```
 
 - `tools.php` 与 `llm.php` 都是**无状态**的；case 由浏览器持有（只有"检索过哪些参考片段"记在服务端会话里）。
-- 限额都走环境变量：`LIUYAO_MAX_REQ_PER_SESSION`（默认 40）、`LIUYAO_MAX_REQ_PER_HOUR_IP`（默认 60）、`LIUYAO_MAX_TOKENS_PER_IP_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）。**任何一项设成 `0` 都表示该维度不限**，不是“回退默认值”。
+- 限额都走环境变量：`LIUYAO_MAX_REQ_PER_SESSION`（默认 40）、`LIUYAO_MAX_REQ_PER_HOUR_IP`（默认 60）、`LIUYAO_MAX_TOKENS_PER_IP_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）。这些**计数/预算类**维度设成 `0` 表示不限，不是“回退默认值”；请求体硬上限（输入字符数、消息条数、工具数、payload 字节、输出 token）则是“越小越严”，设 0 只会把请求卡死。
 - `llm.php` 的 `set_time_limit(240)` 在共享主机上可能被面板限制；如果单次请求被 30/60 秒切断，需要把面板的超时时间调高。
 
 ## 8. 已排除的旧文件

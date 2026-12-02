@@ -12,6 +12,9 @@ namespace LiuYao\Agent;
  *
  * 单个键的取值顺序：环境变量 → 配置文件 → 内置默认值。
  * 运行期由请求传入的配置一律不参与——旧 `agent.php` 就是靠这个把网关换掉的。
+ *
+ * 配置文件约定：纯 `return [...];`，不要有顶层副作用（`echo`、写文件、改环境变量）。
+ * 同一请求里 `LlmProxy` 与 `LiuyaoAgent` 各会 `include` 一次，副作用会被执行两遍。
  */
 final class ModelSettings
 {
