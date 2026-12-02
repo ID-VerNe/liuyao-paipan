@@ -113,9 +113,10 @@ if (!$valid['ok']) {
     llm_reply_error(400, (string)($valid['error'] ?? 'BAD_REQUEST'), (string)($valid['message'] ?? ''));
 }
 
-// 5) 预算熔断：先按输入长度估一个下限，再在实际 usage 回来时补记
+// 5) 预算：原子预留（检查 + 计入在同一把锁里），请求结束后按实际 usage 结算
+//    拍脑袋的“先检查再用”在并发下会一起放行，这里换成 reserve → 请求 → settle。
 $estimate = (int)($valid['estimated_tokens'] ?? ((int)ceil(((int)($valid['chars'] ?? 0)) / 4) + 512));
-$budget = $guard->quota()->checkBudget($ip, $estimate);
+$budget = $guard->quota()->reserveBudget($ip, $estimate);
 if (!$budget['ok']) {
     $error = (string)($budget['error'] ?? 'IP_BUDGET_EXCEEDED');
     if ($error === 'BUDGET_EXHAUSTED') {
@@ -126,6 +127,7 @@ if (!$budget['ok']) {
     }
     llm_reply_error(429, $error, '本地日 token 预算已用尽，请稍后再试（不是模型账户额度）');
 }
+$reservation = (array)($budget['reservation'] ?? []);
 
 header('Content-Type: application/json; charset=utf-8');
 try {
@@ -133,6 +135,8 @@ try {
 } catch (Throwable $e) {
     // 细节只进服务端日志，响应不暴露上游模型标识 / request id / 内部路径
     error_log('liuyao llm: ' . $e->getMessage());
+    // 上游没消费 token：把预留全退，否则一次失败请求会永久吃掉预算
+    $guard->quota()->settleReservation($reservation, 0);
     llm_reply_error(502, 'LLM_ERROR', '模型服务暂不可用，请稍后再试');
 }
 
@@ -140,7 +144,7 @@ $usage = (int)($response['usage']['total_tokens'] ?? 0);
 if ($usage <= 0) {
     $usage = $estimate;
 }
-$guard->quota()->recordTokens($ip, $usage);
+$guard->quota()->settleReservation($reservation, $usage);
 $guard->sessions()->addTokens($sid, $usage);
 
 echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

@@ -26,10 +26,13 @@ $mockPort = 18090
 $mockBase = "http://127.0.0.1:$mockPort"
 $mockLog = Join-Path $tmp 'mock.log'
 $usageFile = Join-Path $tmp 'mock-usage.txt'
+$failFile = Join-Path $tmp 'mock-fail.txt'
 Set-Content -LiteralPath $usageFile -Value '16' -NoNewline
+Set-Content -LiteralPath $failFile -Value '0' -NoNewline
 
 $env:MOCK_LOG = $mockLog
 $env:MOCK_USAGE_FILE = $usageFile
+$env:MOCK_FAIL_FILE = $failFile
 $env:MOCK_EXPECTED_AUTH = 'Bearer sk-dummy-e2e-key'
 $env:LIUYAO_SESSION_SECRET = 'e2e-secret-0123456789abcdef0123456789abcdef'
 $env:LIUYAO_LLM_BASE = "$mockBase/magpie/v1"
@@ -275,6 +278,26 @@ try {
     Check '关闭预算后首次调用 -> 200' ($r1.Code -eq 200)
     Check '记录 1M usage 后第二次仍 -> 200' ($r2.Code -eq 200)
     Check '关闭预算后请求都打到了上游' ((MockCount) -eq ($eBefore + 2))
+
+    Write-Output '=== 上游失败要把预留退回去（server F：全局预算 600）==='
+    # 一次最小请求的估算 ≈ 520 token；预算 600 只够一次。
+    # 若失败请求没有退款，第二次就会被自己的第一次预留挤爆 -> 这就是本用例要抓的回归。
+    Set-Content -LiteralPath $usageFile -Value '16' -NoNewline
+    Set-Content -LiteralPath $failFile -Value '1' -NoNewline
+    $null = StartApp 18096 @{
+        LIUYAO_MAX_TOKENS_GLOBAL_DAY = '600'
+        LIUYAO_MAX_REQ_PER_SESSION   = '10'
+        LIUYAO_MAX_REQ_PER_HOUR_IP   = '50'
+    }
+    $baseF = 'http://127.0.0.1:18096'
+    WaitReady $baseF
+    $tokF = GetToken $baseF
+    $rF1 = CallApi $baseF 'POST' '/llm.php' $tokF $validBody
+    Check '上游 500 -> 502' ($rF1.Code -eq 502)
+    Check '错误码 LLM_ERROR' ([string]$rF1.Json.error -eq 'LLM_ERROR')
+    Set-Content -LiteralPath $failFile -Value '0' -NoNewline
+    $rF2 = CallApi $baseF 'POST' '/llm.php' $tokF $validBody
+    Check '失败请求的预留已退回，第二次 -> 200' ($rF2.Code -eq 200) "(HTTP $($rF2.Code), error=$($rF2.Json.error))"
 } finally {
     foreach ($p in $procs) {
         if ($p -and -not $p.HasExited) {
