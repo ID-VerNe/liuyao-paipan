@@ -177,6 +177,28 @@ try {
     $webRootRejected = true;
 }
 ok($webRootRejected, '安全数据目录位于 Web 根内时拒绝启动');
+
+// 尚不存在的多级嵌套目录也要拦住（不能靠 realpath）
+putenv('LIUYAO_SEC_DIR=' . $secRoot . DIRECTORY_SEPARATOR . 'deep' . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'b');
+$nestedRejected = false;
+try {
+    Storage::dataDir();
+} catch (\RuntimeException $e) {
+    $nestedRejected = true;
+}
+ok($nestedRejected, 'Web 根内不存在的嵌套目录被拒绝');
+
+// 同前缀的兄弟目录不能误伤
+putenv('LIUYAO_SEC_DIR=' . $secRoot . '-sibling');
+$siblingOk = true;
+try {
+    Storage::dataDir();
+} catch (\RuntimeException $e) {
+    $siblingOk = false;
+}
+ok($siblingOk, 'Web 根同前缀的兄弟目录允许');
+@rmdir($secRoot . '-sibling');
+
 putenv('LIUYAO_SEC_DIR=' . $secRoot);
 if ($oldDocRoot === null) {
     unset($_SERVER['DOCUMENT_ROOT']);

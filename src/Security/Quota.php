@@ -140,8 +140,15 @@ class Quota
 
     private function todayTokens(string $file): int
     {
+        if (!is_file($file)) {
+            return 0;
+        }
         $data = Storage::readJson($file);
-        if (!$data || (string)($data['day'] ?? '') !== date('Ymd')) {
+        // 文件存在但读不出来：按“已超预算”处理，避免损坏文件变成放行后门
+        if (!is_array($data)) {
+            return PHP_INT_MAX;
+        }
+        if ((string)($data['day'] ?? '') !== date('Ymd')) {
             return 0;
         }
         return max(0, (int)($data['tokens'] ?? 0));

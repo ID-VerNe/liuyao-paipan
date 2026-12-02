@@ -31,6 +31,7 @@ try {
     if (($_GET['action'] ?? '') === 'session') {
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
             http_response_code(405);
+            header('Allow: GET');
             echo json_encode(['ok' => false, 'error' => 'METHOD_NOT_ALLOWED'], JSON_UNESCAPED_UNICODE);
             exit;
         }

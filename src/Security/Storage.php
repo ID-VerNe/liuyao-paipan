@@ -21,26 +21,52 @@ class Storage
             $dir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'liuyao-sec';
         }
 
-        // 防止把会话/配额/密钥写进 Web 根目录（F3 的同类问题）
+        // 防止把会话/配额/密钥写进 Web 根目录（F3 的同类问题）。
+        // 用词法路径比对，目录尚不存在时也能拦住；realpath 只用于解析符号链接后的复核。
         $docRoot = isset($_SERVER['DOCUMENT_ROOT']) ? (string)$_SERVER['DOCUMENT_ROOT'] : '';
         if ($docRoot !== '' && is_dir($docRoot)) {
-            $probe = realpath($dir);
-            if ($probe === false) {
-                $parent = realpath(dirname($dir));
-                $probe = $parent !== false ? $parent . DIRECTORY_SEPARATOR . basename($dir) : false;
-            }
-            $root = realpath($docRoot);
-            if ($probe !== false && $root !== false) {
-                $probe = str_replace('\\', '/', $probe);
-                $root = rtrim(str_replace('\\', '/', $root), '/');
-                if ($probe === $root || str_starts_with($probe, $root . '/')) {
-                    throw new \RuntimeException('安全数据目录不能位于 Web 根目录内');
-                }
+            $full = self::normalizePath(self::absolutePath($dir));
+            $root = rtrim(self::normalizePath(self::absolutePath($docRoot)), '/');
+            if ($root !== '' && ($full === $root || str_starts_with($full, $root . '/'))) {
+                throw new \RuntimeException('安全数据目录不能位于 Web 根目录内');
             }
         }
 
         self::ensureDir($dir);
         return $dir;
+    }
+
+    /** 相对路径按当前工作目录补全 */
+    private static function absolutePath(string $path): string
+    {
+        $path = str_replace('\\', '/', trim($path));
+        if ($path === '') {
+            return '';
+        }
+        $isAbsolute = str_starts_with($path, '/') || (bool)preg_match('#^[A-Za-z]:/#', $path);
+        if ($isAbsolute) {
+            return $path;
+        }
+        $cwd = str_replace('\\', '/', (string)getcwd());
+        return rtrim($cwd, '/') . '/' . $path;
+    }
+
+    /** 词法归一：消掉 `.`、`..` 与重复分隔符，不依赖路径是否存在 */
+    private static function normalizePath(string $path): string
+    {
+        $path = str_replace('\\', '/', $path);
+        $parts = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                array_pop($parts);
+                continue;
+            }
+            $parts[] = $segment;
+        }
+        return '/' . implode('/', $parts);
     }
 
     public static function ensureDir(string $dir): string

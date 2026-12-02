@@ -180,7 +180,7 @@ return [
 ### 会话与配额（`src/Security`）
 
 - `LIUYAO_SESSION_SECRET`：会话令牌签名密钥，至少 32 个字符；不设置时自动生成到下方安全数据目录，只生成一次。
-- `LIUYAO_SEC_DIR`：会话、配额与密钥文件的存放目录，**必须在 Web 根目录之外**（默认 `sys_get_temp_dir()/liuyao-sec`，若指向 Web 根内会直接报错）。
+- `LIUYAO_SEC_DIR`：会话、配额与密钥文件的存放目录，**必须在 Web 根目录之外**（默认 `sys_get_temp_dir()/liuyao-sec`，若指向 Web 根内会直接报错）。Web 根判定依赖 `$_SERVER['DOCUMENT_ROOT']`；CLI 下该值不存在时不做此项校验，部署时请确保目录本身在站点根之外。
 - 配额可用 `LIUYAO_MAX_REQ_PER_HOUR_IP`、`LIUYAO_MAX_REQ_PER_SESSION`、`LIUYAO_MAX_TOKENS_PER_IP_DAY`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`、`LIUYAO_MAX_MINT_PER_HOUR_IP` 调整。
 - 多机部署时各机器独立计数与密钥；当前部署形态是单虚拟主机。
 

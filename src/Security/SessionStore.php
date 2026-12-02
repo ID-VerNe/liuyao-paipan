@@ -164,7 +164,7 @@ class SessionStore
         if ($id <= 0 || $chunkId < 0 || !is_file($this->file($id))) {
             return;
         }
-        Storage::updateJson($this->file($id), function (array $d) use ($chunkId): array {
+        $ok = Storage::updateJson($this->file($id), function (array $d) use ($chunkId): array {
             if (!$d) {
                 return $d;
             }
@@ -178,6 +178,9 @@ class SessionStore
             }
             return $d;
         });
+        if ($ok === null) {
+            error_log('liuyao: 会话引用记录写入失败');
+        }
     }
 
     public function hasRef(int $id, int $chunkId): bool
