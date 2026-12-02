@@ -15,6 +15,7 @@ date_default_timezone_set('Asia/Shanghai');
 require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\ChartTool;
+use LiuYao\Security\RequestGuard;
 
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
@@ -25,6 +26,27 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
 }
 
 try {
+    // 会话令牌签发 / 续签：/llm.php 与 /tools.php 认证用。
+    // 令牌只放在响应体里，不进 Cookie、不进 URL，避免被日志或缓存带出去。
+    if (($_GET['action'] ?? '') === 'session') {
+        header('Cache-Control: no-store');
+        $issued = (new RequestGuard())->issue($_SERVER);
+        if (!$issued['ok']) {
+            http_response_code((int)($issued['status'] ?? 401));
+            echo json_encode(['ok' => false, 'error' => $issued['error'] ?? 'UNAUTHORIZED'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        echo json_encode([
+            'ok' => true,
+            'data' => [
+                'token' => $issued['token'],
+                'expires_at' => $issued['expires_at'],
+                'ttl' => $issued['ttl'],
+            ],
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     $input = [];
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $raw = file_get_contents('php://input');
