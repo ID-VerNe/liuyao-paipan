@@ -77,6 +77,11 @@ class DraftAudit
                 }
             }
         }
+        foreach (($this->facts['target_dates'] ?? []) as $target) {
+            if (preg_match('/(\d{4})-(\d{1,2})-(\d{1,2})/u', (string)($target['solar'] ?? ''), $dm)) {
+                $allowedDates[] = (int)$dm[2] . '-' . (int)$dm[3];
+            }
+        }
         $allowedDates = array_values(array_unique($allowedDates));
         $draftDates = $this->extractDates($draft);
         $badDates = array_values(array_filter($draftDates, fn($d) => !in_array($d, $allowedDates, true)));

@@ -4,6 +4,7 @@ namespace LiuYao\Agent;
 
 use LiuYao\Application\Service\NajiaService;
 use LiuYao\Domain\Constants\WuxingConst;
+use LiuYao\Utils\LunarCalendar\Converters;
 
 /**
  * 六爻解卦「事实层」
@@ -88,8 +89,54 @@ class ChartFacts
         return $m[0] ?? [];
     }
 
+    /**
+     * 问题里写了“今天/明天/后天”等相对日期时，先把它换算成具体的流日干支。
+     * 六爻问“明天适不适合”属于定日问题，不应拿远期应期表来替代。
+     */
+    private function targetDates(): array
+    {
+        if (!preg_match('/(大后天|后天|明天|明日|明儿|今天|今日)/u', $this->question, $m)) {
+            return [];
+        }
+
+        $offset = match ($m[1]) {
+            '大后天' => 3,
+            '后天' => 2,
+            '明天', '明日', '明儿' => 1,
+            default => 0,
+        };
+        $base = \DateTimeImmutable::createFromFormat(
+            'Y年m月d日 H:i:s',
+            (string)($this->chart['time'] ?? ''),
+            new \DateTimeZone('Asia/Shanghai')
+        );
+        if (!$base) {
+            $base = new \DateTimeImmutable('now', new \DateTimeZone('Asia/Shanghai'));
+        }
+
+        $date = $base->modify("+{$offset} day");
+        $solar = $date->format('Y-m-d');
+        list(, , $dayGanzhi) = Converters::solarToLunar($solar);
+        $dayZhi = mb_substr($dayGanzhi, 1, 1);
+
+        return [[
+            'label' => $m[1],
+            'solar' => $solar,
+            'day_ganzhi' => $dayGanzhi,
+            'day_zhi' => $dayZhi,
+            'day_wuxing' => self::DIZHI_WUXING[$dayZhi] ?? '',
+        ]];
+    }
+
     private function yongshenRole(): string
     {
+        // “其他”里的饮食消费类问题，妻财为食物/花费，子孙为口福/消化，
+        // 不能一律用世爻代替用神。
+        if ($this->category === '其他'
+            && preg_match('/吃|喝|餐|自助|美食|饮食|口味|火锅|烧烤|猪杂/u', $this->question)) {
+            return '妻财';
+        }
+
         switch ($this->category) {
             case '财运': return '妻财';
             case '事业': return '官鬼';
@@ -166,12 +213,28 @@ class ChartFacts
     private function allFushen(): array
     {
         $out = [];
+        $relLabels = [
+            '生' => '飞神生伏神',
+            '克' => '飞神克伏神',
+            '受生' => '伏神生飞神',
+            '受克' => '伏神克飞神',
+            '比和' => '飞神与伏神比和',
+        ];
         foreach ($this->yaos as $y) {
             $f = $this->parseFushen($y['fushen'] ?? '');
             if ($f) {
+                $feiDizhi = $y['dizhi'] ?? '';
+                $feiWuxing = $y['wuxing'] ?? '';
+                $feiRel = $this->relation($feiWuxing, $f['wuxing']);
                 $out[] = [
                     'position' => $y['position'] ?? '',
-                    'hidden_under' => ($y['dizhi'] ?? '') . ($y['wuxing'] ?? '') . ' ' . ($y['liuqin'] ?? ''),
+                    'hidden_under' => $feiDizhi . $feiWuxing . ' ' . ($y['liuqin'] ?? ''),
+                    'fei_dizhi' => $feiDizhi,
+                    'fei_wuxing' => $feiWuxing,
+                    'fei_liuqin' => $y['liuqin'] ?? '',
+                    'fei_relation' => $feiRel,
+                    'fei_relation_text' => $relLabels[$feiRel] ?? '',
+                    'chong_fei' => (self::CHONG[$f['dizhi']] ?? '') === $feiDizhi,
                     'dizhi' => $f['dizhi'],
                     'wuxing' => $f['wuxing'],
                     'liuqin' => $f['liuqin'],
@@ -179,6 +242,33 @@ class ChartFacts
             }
         }
         return $out;
+    }
+
+    /**
+     * 月令五行旺衰：旺、相、休、囚、死。
+     * 断卦旺衰以月令为纲，不能再用爻的“自坐十二长生”代替。
+     */
+    private function seasonState(string $wuxing, string $monthZhi): string
+    {
+        $season = match ($monthZhi) {
+            '寅', '卯' => '春',
+            '巳', '午' => '夏',
+            '申', '酉' => '秋',
+            '亥', '子' => '冬',
+            '辰', '戌', '丑', '未' => '四季',
+            default => '',
+        };
+        if ($season === '') return '';
+
+        $table = [
+            '春' => ['木' => '旺', '火' => '相', '水' => '休', '金' => '囚', '土' => '死'],
+            '夏' => ['火' => '旺', '土' => '相', '木' => '休', '水' => '囚', '金' => '死'],
+            '秋' => ['金' => '旺', '水' => '相', '土' => '休', '火' => '囚', '木' => '死'],
+            '冬' => ['水' => '旺', '木' => '相', '金' => '休', '土' => '囚', '火' => '死'],
+            '四季' => ['土' => '旺', '金' => '相', '火' => '休', '木' => '囚', '水' => '死'],
+        ];
+
+        return $table[$season][$wuxing] ?? '';
     }
 
     private function changshengState(string $wuxing, string $zhi): string
@@ -213,6 +303,7 @@ class ChartFacts
         elseif ($mRel === '比和') { $score += 2; $items[] = "月建{$this->monthZhi}与用神同气（{$wuxing}），旺相"; }
         elseif ($mRel === '克') { $score -= 2; $items[] = "月建{$this->monthZhi}（{$monthWx}）克用神{$wuxing}，失令受制"; }
         elseif ($mRel === '受生') { $score -= 1; $items[] = "用神{$wuxing}生月建，力量外泄，偏耗"; }
+        elseif ($mRel === '受克') { $score -= 2; $items[] = "用神{$wuxing}克月建{$this->monthZhi}（{$monthWx}），反耗失令"; }
 
         if ($this->monthZhi !== '' && (self::CHONG[$dizhi] ?? '') === $this->monthZhi) {
             $score -= 3;
@@ -229,6 +320,10 @@ class ChartFacts
         if ($this->dayZhi !== '' && (self::CHONG[$dizhi] ?? '') === $this->dayZhi) {
             if ($moving) { $score -= 2; $items[] = "用神动而被日辰{$this->dayZhi}冲，动而受挫"; }
             elseif ($score >= 2) { $score += 1; $items[] = "用神静而被日辰冲，旺相为暗动，反有推动之力"; }
+            elseif ($this->relation($dayWx, $wuxing) === '比和') {
+                $score += 1;
+                $items[] = "用神静而休囚，得日辰{$this->dayZhi}同气冲起，介于暗动与日破之间，力量有限";
+            }
             else { $score -= 3; $items[] = "用神静而休囚，被日辰冲为日破"; }
         }
 
@@ -246,14 +341,15 @@ class ChartFacts
             $items[] = "用神{$wuxing}入墓于" . ($mu === $this->dayZhi ? '日辰' : '月建') . "{$mu}，受困待冲墓";
         }
 
+        $season = $this->seasonState($wuxing, $this->monthZhi);
+        if ($season !== '') {
+            $items[] = "月令旺衰：用神{$wuxing}在{$this->monthZhi}月为「{$season}」";
+        }
+
         $csMonth = $this->changshengState($wuxing, $this->monthZhi);
         $csDay = $this->changshengState($wuxing, $this->dayZhi);
         if ($csMonth !== '未知') {
-            $items[] = "用神{$wuxing}在月建{$this->monthZhi}为「{$csMonth}」，在日辰{$this->dayZhi}为「{$csDay}」";
-        }
-        foreach ([$csMonth, $csDay] as $cs) {
-            if (in_array($cs, ['长生', '临官', '帝旺'], true)) $score += 1;
-            elseif (in_array($cs, ['死', '墓', '绝'], true)) $score -= 1;
+            $items[] = "用神{$wuxing}自坐十二长生：月建{$this->monthZhi}为「{$csMonth}」、日辰{$this->dayZhi}为「{$csDay}」，仅作参考";
         }
 
         if ($moving) { $score += 1; $items[] = '用神发动，事在动中求，力量有增'; }
@@ -289,6 +385,21 @@ class ChartFacts
             $yaos = [];
             foreach ($this->yaos as $i => $y) {
                 if (($y['liuqin'] ?? '') === $liuqin) $yaos[] = $this->yaoSummary($i);
+            }
+            foreach ($this->allFushen() as $f) {
+                if (($f['liuqin'] ?? '') !== $liuqin) continue;
+                $yaos[] = [
+                    'index' => -1,
+                    'position' => $f['position'] . '伏神',
+                    'liuqin' => $f['liuqin'],
+                    'dizhi' => $f['dizhi'],
+                    'wuxing' => $f['wuxing'],
+                    'animal' => '',
+                    'moving' => false,
+                    'shiying' => '',
+                    'fushen' => '伏于' . ($f['hidden_under'] ?? ''),
+                    'changsheng_self' => '',
+                ];
             }
             return [
                 'role' => $role,
@@ -594,6 +705,44 @@ class ChartFacts
             $yingqi = $this->judgeYingqi($primary, $isFushen, $fei, $wangshuai, $assists);
         }
 
+        $targetDates = $this->targetDates();
+        if ($primary) {
+            $relLabels = [
+                '生' => '日辰生用神',
+                '克' => '日辰克用神',
+                '受生' => '用神生日辰',
+                '受克' => '用神克日辰',
+                '比和' => '日辰与用神比和',
+            ];
+            foreach ($targetDates as &$td) {
+                $rel = $this->relation($td['day_wuxing'], $primary['wuxing']);
+                $td['relation_to_yongshen'] = $rel;
+                $td['relation_text'] = $relLabels[$rel] ?? '';
+                $td['chong_yongshen'] = (self::CHONG[$primary['dizhi']] ?? '') === $td['day_zhi'];
+                $td['he_yongshen'] = (self::HE[$primary['dizhi']] ?? '') === $td['day_zhi'];
+                $td['fushen_relations'] = [];
+                $fRelLabels = [
+                    '生' => '日辰生伏神',
+                    '克' => '日辰克伏神',
+                    '受生' => '伏神生日辰',
+                    '受克' => '伏神克日辰',
+                    '比和' => '日辰与伏神比和',
+                ];
+                foreach ($fushenAll as $f) {
+                    $fRel = $this->relation($td['day_wuxing'], $f['wuxing']);
+                    $td['fushen_relations'][] = [
+                        'liuqin' => $f['liuqin'],
+                        'dizhi' => $f['dizhi'],
+                        'wuxing' => $f['wuxing'],
+                        'relation' => $fRel,
+                        'relation_text' => $fRelLabels[$fRel] ?? '',
+                        'chong' => (self::CHONG[$f['dizhi']] ?? '') === $td['day_zhi'],
+                    ];
+                }
+            }
+            unset($td);
+        }
+
         $special = array_merge($this->guaChongHe(), array_values(array_filter([
             !empty($this->chart['sanhe']) ? '三合局：' . $this->chart['sanhe'] : null,
             !empty($this->chart['fanfuYin']) ? '反吟伏吟：' . $this->chart['fanfuYin'] : null,
@@ -604,7 +753,7 @@ class ChartFacts
         }
 
         $shiYing = $this->shiYingRelation();
-        $lines = $this->buildLines($found, $primary, $note, $wangshuai, $yingqi, $special, $shiYing, $dongbian, $isFushen);
+        $lines = $this->buildLines($found, $primary, $note, $wangshuai, $assists, $targetDates, $yingqi, $special, $shiYing, $dongbian, $isFushen);
 
         return [
             'question' => $this->question,
@@ -635,12 +784,13 @@ class ChartFacts
             'assists' => $assists,
             'dongbian' => $dongbian,
             'special' => $special,
+            'target_dates' => $targetDates,
             'yingqi' => $yingqi,
             'lines' => $lines,
         ];
     }
 
-    private function buildLines(array $found, ?array $primary, string $note, array $ws, array $yingqi, array $special, array $shiYing, array $dongbian, bool $isFushen): array
+    private function buildLines(array $found, ?array $primary, string $note, array $ws, array $assists, array $targetDates, array $yingqi, array $special, array $shiYing, array $dongbian, bool $isFushen): array
     {
         $lines = [];
         $lines['立题'] = [
@@ -663,15 +813,39 @@ class ChartFacts
         $fushen = $this->allFushen();
         if ($fushen) {
             $lines['伏神'] = array_map(
-                fn($f) => $f['position'] . '下伏' . $f['dizhi'] . $f['wuxing'] . $f['liuqin'],
+                fn($f) => $f['position'] . '下伏' . $f['dizhi'] . $f['wuxing'] . $f['liuqin']
+                    . (!empty($f['fei_relation_text']) ? '（' . $f['fei_relation_text'] . '）' : ''),
                 $fushen
             );
         }
 
         $lines['辨旺衰'] = array_merge($ws['items'] ?: ['用神信息不足，旺衰待定'], ["综合评分：{$ws['score']}，判为「{$ws['level']}」"]);
+        foreach (['yuan' => '原神', 'ji' => '忌神', 'chou' => '仇神'] as $key => $label) {
+            $assist = $assists[$key] ?? null;
+            if (!$assist || empty($assist['yaos'])) continue;
+            $parts = array_map(
+                fn($y) => $y['position'] . ' ' . $y['dizhi'] . $y['wuxing'] . ' ' . $y['liuqin'],
+                $assist['yaos']
+            );
+            $lines['辨旺衰'][] = "{$label}（{$assist['liuqin']}）：" . implode('、', $parts);
+        }
         $lines['察动变'] = $dongbian['items'] ?: ['卦中无动爻，静卦以旺衰与日辰为主'];
         if ($special) $lines['特殊结构'] = $special;
         $lines['定应期'] = [];
+        foreach ($targetDates as $td) {
+            $text = "指定日期：{$td['label']} {$td['solar']}（{$td['day_ganzhi']}日，日辰{$td['day_zhi']}{$td['day_wuxing']}）";
+            if (!empty($td['relation_text'])) $text .= "，{$td['relation_text']}";
+            if (!empty($td['chong_yongshen'])) $text .= "，与用神相冲";
+            if (!empty($td['he_yongshen'])) $text .= "，与用神相合";
+            if (!empty($td['fushen_relations'])) {
+                $parts = array_map(
+                    fn($f) => "伏神{$f['liuqin']}{$f['dizhi']}{$f['wuxing']}：{$f['relation_text']}" . (!empty($f['chong']) ? '、相冲' : ''),
+                    $td['fushen_relations']
+                );
+                $text .= '；' . implode('；', $parts);
+            }
+            $lines['定应期'][] = $text;
+        }
         foreach ($yingqi as $y) {
             $dates = $y['dates'] ? implode('、', $y['dates']) : '无近期日辰可用';
             $lines['定应期'][] = "{$y['zhi']}日：{$y['reason']}（{$dates}）";

@@ -135,7 +135,10 @@ class ToolService
         }
 
         $timeScope = '未指定';
-        if (preg_match('/今晚|今天晚上|今夜/u', $question)) $timeScope = '今晚';
+        if (preg_match('/大后天/u', $question)) $timeScope = '大后天';
+        elseif (preg_match('/后天/u', $question)) $timeScope = '后天';
+        elseif (preg_match('/明天|明日|明儿/u', $question)) $timeScope = '明天';
+        elseif (preg_match('/今晚|今天晚上|今夜/u', $question)) $timeScope = '今晚';
         elseif (preg_match('/今天|今日/u', $question)) $timeScope = '今天';
         elseif (preg_match('/本周|这周/u', $question)) $timeScope = '本周';
         elseif (preg_match('/本月|这个月/u', $question)) $timeScope = '本月';
@@ -218,6 +221,7 @@ class ToolService
                 'ying' => $facts['ying'],
                 'shiying' => $facts['shiying'],
                 'fushen_all' => $facts['fushen_all'],
+                'target_dates' => $facts['target_dates'],
                 'chart_id' => ChartTool::hash($this->requireChart()),
             ],
             [],
@@ -249,6 +253,7 @@ class ToolService
             'assists' => $facts['assists'],
             'dongbian' => $facts['dongbian'],
             'special' => $facts['special'],
+            'target_dates' => $facts['target_dates'],
             'yingqi' => $facts['yingqi'],
             'lines' => $facts['lines'],
         ];
@@ -258,7 +263,7 @@ class ToolService
         }
 
         if ($section !== 'all') {
-            $allowed = ['yongshen', 'wangshuai', 'dongbian', 'special', 'yingqi', 'lines', 'hours', 'assists'];
+            $allowed = ['yongshen', 'wangshuai', 'dongbian', 'special', 'target_dates', 'yingqi', 'lines', 'hours', 'assists'];
             if (!in_array($section, $allowed, true)) {
                 return $this->error('BAD_SECTION', 'get_facts 只支持 all/' . implode('/', $allowed));
             }
