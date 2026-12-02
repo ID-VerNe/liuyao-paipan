@@ -16,20 +16,27 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const { result: apiResult, loading, error, performDivination } = useDivination();
   const [copied, setCopied] = useState(false);
   const [useFallback, setUseFallback] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [interpretMarkdown, setInterpretMarkdown] = useState('');
+
+  // Fallback to mock data if API fails and user clicks "use mock data"
+  const effectiveResult = apiResult ?? (useFallback ? propResult ?? mockResult : null);
 
   // Auto-generate on mount
   useEffect(() => {
     performDivination();
   }, [performDivination]);
 
-  // Fallback to mock data if API fails and user clicks "use mock data"
-  const effectiveResult = apiResult ?? (useFallback ? propResult ?? mockResult : null);
+  // A new chart invalidates the previous interpretation.
+  useEffect(() => {
+    setInterpretMarkdown('');
+  }, [effectiveResult?.time]);
 
   const handleCopy = useCallback(() => {
     if (!effectiveResult) return;
 
     const lines: string[] = [];
-    lines.push('# 六爻排盘结果');
+    lines.push('# 排盘');
     lines.push('');
     lines.push(`**起卦时间**: ${effectiveResult.time}`);
     lines.push(`**干支**: ${effectiveResult.ganzhi}`);
@@ -62,6 +69,18 @@ export default function HomePage({ result: propResult }: HomePageProps) {
       lines.push(`**三合局**: ${effectiveResult.sanhe}`);
     }
 
+    // Only append question and interpretation when an AI reading actually exists.
+    if (interpretMarkdown.trim()) {
+      lines.push('');
+      lines.push('# 问题');
+      lines.push('');
+      lines.push(question.trim() || '（未填写）');
+      lines.push('');
+      lines.push('# 解卦');
+      lines.push('');
+      lines.push(interpretMarkdown.trim());
+    }
+
     const markdown = lines.join('\n');
 
     navigator.clipboard.writeText(markdown).then(() => {
@@ -80,7 +99,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
-  }, [effectiveResult]);
+  }, [effectiveResult, question, interpretMarkdown]);
 
   const handleRetry = useCallback(() => {
     performDivination();
@@ -179,7 +198,12 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             )}
 
             {/* AI 解卦 */}
-            <InterpretPanel chart={effectiveResult} />
+            <InterpretPanel
+              chart={effectiveResult}
+              question={question}
+              onQuestionChange={setQuestion}
+              onMarkdownChange={setInterpretMarkdown}
+            />
 
             {/* 底部按钮 */}
             <div className="flex flex-col items-center gap-6 pt-12">

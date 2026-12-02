@@ -64,15 +64,21 @@ function TraceRow({ item }: { readonly item: AgentTraceItem }) {
 
 export interface InterpretPanelProps {
   readonly chart: DivinationResult;
+  readonly question: string;
+  readonly onQuestionChange: (value: string) => void;
+  readonly onMarkdownChange?: (markdown: string) => void;
 }
 
-export default function InterpretPanel({ chart }: InterpretPanelProps) {
-  const [question, setQuestion] = useState('');
+export default function InterpretPanel({ chart, question, onQuestionChange, onMarkdownChange }: InterpretPanelProps) {
   const [category, setCategory] = useState<string>('其他');
   const [gender, setGender] = useState('未指定');
   const [copied, setCopied] = useState(false);
   const { meta, trace, snippets, markdown, status, audit, pendingQuestion, error, start, stop } = useAgent();
   const autoRan = useRef(false);
+
+  useEffect(() => {
+    onMarkdownChange?.(markdown);
+  }, [markdown, onMarkdownChange]);
 
   useEffect(() => {
     if (autoRan.current) return;
@@ -81,10 +87,10 @@ export default function InterpretPanel({ chart }: InterpretPanelProps) {
     if (!q) return;
     autoRan.current = true;
     const cat = params.get('category') || '其他';
-    setQuestion(q);
+    onQuestionChange(q);
     setCategory(cat);
     void start({ chart, question: q, category: cat, gender: '未指定' });
-  }, [chart, start]);
+  }, [chart, start, onQuestionChange]);
 
   const running = status === 'running';
   const hasResult = markdown.length > 0;
@@ -137,7 +143,7 @@ export default function InterpretPanel({ chart }: InterpretPanelProps) {
           <label className="text-sm font-bold text-text">所问何事</label>
           <textarea
             value={question}
-            onChange={(e) => setQuestion(e.target.value)}
+            onChange={(e) => onQuestionChange(e.target.value)}
             rows={3}
             placeholder="一句话写清：问什么、大概什么时间段。例如「今晚几点出门跑步比较合适？」"
             className="w-full rounded-xl border border-border bg-background/60 px-4 py-3 text-sm leading-relaxed focus:outline-none focus:border-primary resize-y"
@@ -249,11 +255,11 @@ export default function InterpretPanel({ chart }: InterpretPanelProps) {
                 ))}
               </ul>
             )}
-            {audit.issues.length > 0 && (
+            {audit.issues?.length ? (
               <ul className="mt-2 space-y-0.5">
                 {audit.issues.map((issue) => <li key={issue.code + issue.message}>· {issue.message}</li>)}
               </ul>
-            )}
+            ) : null}
           </div>
         )}
 
