@@ -12,6 +12,7 @@ putenv('LIUYAO_SEC_DIR=' . $secRoot);
 
 require_once __DIR__ . '/../autoloader.php';
 
+use LiuYao\Agent\ToolService;
 use LiuYao\Security\LlmRequestValidator;
 use LiuYao\Security\Quota;
 use LiuYao\Security\RequestGuard;
@@ -333,6 +334,51 @@ $badIssue = $guard->issue($server + ['HTTP_X_LIUYAO_TOKEN' => 'v1.e30.bogus']);
 eq(false, $badIssue['ok'], '无效令牌续签失败');
 eq(401, $badIssue['status'] ?? 0, '无效令牌续签返回 401');
 eq('BAD_SIGNATURE', $badIssue['error'] ?? '', '无效令牌续签错误码明确');
+
+// ---------------------------------------------------------------- SessionStore 工具计数
+echo "[SessionStore 工具调用计数]\n";
+$toolSession = $store->create('3.3.3.3', 'UA-T');
+ok($store->consumeToolCall($toolSession['id'], 2)['ok'] === true, '工具调用计数 1');
+ok($store->consumeToolCall($toolSession['id'], 2)['ok'] === true, '工具调用计数 2');
+eq('QUOTA_EXCEEDED', $store->consumeToolCall($toolSession['id'], 2)['error'] ?? '', '第 3 次工具调用被限');
+$toolRec = $store->read($toolSession['id']);
+eq(2, (int)($toolRec['tool_calls'] ?? 0), '工具调用计数写入会话');
+eq(0, (int)($toolRec['requests'] ?? 0), '工具调用不消耗 /llm.php 的请求额度');
+
+// ---------------------------------------------------------------- Quota 工具分钟窗口
+echo "[Quota 工具分钟窗口]\n";
+$toolQuota = new Quota($secRoot . '/quota-tool', ['tool_req_min_ip' => 2]);
+ok($toolQuota->consumeToolMinuteIp('1.1.1.1')['ok'] === true, '工具分钟计数 1');
+ok($toolQuota->consumeToolMinuteIp('1.1.1.1')['ok'] === true, '工具分钟计数 2');
+eq('RATE_LIMITED', $toolQuota->consumeToolMinuteIp('1.1.1.1')['error'] ?? '', '工具分钟第 3 次被限');
+ok($toolQuota->consumeRequestIp('1.1.1.1')['ok'] === true, '工具分钟计数不占 LLM 小时配额');
+Storage::writeJson($secRoot . '/quota-tool/tool-ip-' . hash('sha256', '2.2.2.2') . '.json', ['window_start' => time() - 120, 'window_count' => 99]);
+ok($toolQuota->consumeToolMinuteIp('2.2.2.2')['ok'] === true, '跨分钟窗口计数重置');
+
+// 计数文件被写坏时必须拒绝，而不是当成“清零重来”（否则删/截断文件就等于重置限流）
+file_put_contents($secRoot . '/quota-tool/tool-ip-' . hash('sha256', '3.3.3.3') . '.json', '{broken json');
+eq('STORAGE_UNAVAILABLE', $toolQuota->consumeToolMinuteIp('3.3.3.3')['error'] ?? '', '损坏的工具计数文件 fail-closed');
+file_put_contents($secRoot . '/quota-hour/ip-' . hash('sha256', '12.12.12.12') . '.json', 'not-json');
+eq('STORAGE_UNAVAILABLE', $hourQuota->consumeRequestIp('12.12.12.12')['error'] ?? '', '损坏的小时计数文件 fail-closed');
+
+// ---------------------------------------------------------------- ToolService 引用门禁
+echo "[ToolService 引用门禁]\n";
+$kbRoot = __DIR__ . '/fixtures';
+$openService = new ToolService([], $kbRoot);
+$search = $openService->dispatch('search_references', ['query' => '用神', 'limit' => 3]);
+ok($search['ok'] === true, 'search_references 正常返回');
+$snippetIds = array_map(fn($s) => (int)($s['id'] ?? -1), $search['data']['snippets'] ?? []);
+ok(in_array(1, $snippetIds, true), '检索命中片段 1');
+$openRead = $openService->dispatch('read_reference', ['chunk_id' => 1]);
+eq(true, $openRead['ok'] ?? null, '未启用门禁时 read_reference 行为不变（向后兼容）');
+
+$gated = new ToolService([], $kbRoot, fn(int $id) => $id === 1);
+$denied = $gated->dispatch('read_reference', ['chunk_id' => 2]);
+eq('REFERENCE_FORBIDDEN', $denied['error'] ?? '', '未检索过的片段被拒');
+ok(!isset($denied['data']['reference']['text']), '被拒时不返回正文');
+eq(true, $gated->dispatch('read_reference', ['chunk_id' => 1])['ok'] ?? null, '检索过的片段可展开');
+eq('REFERENCE_FORBIDDEN', $gated->dispatch('read_reference', ['chunk_id' => 999])['error'] ?? '', '不存在的 id 同样报禁止（不泄露存在性）');
+eq('BAD_REFERENCE', $gated->dispatch('read_reference', [])['error'] ?? '', '缺 chunk_id 报 BAD_REFERENCE');
 
 // ---------------------------------------------------------------- Done
 echo "========================================\n";

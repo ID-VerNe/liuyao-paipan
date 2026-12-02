@@ -115,8 +115,10 @@ class Storage
      * 打开或加锁失败返回 null（调用方必须按失败处理，不能当成“空数据放行”）。
      *
      * @param callable(array): array $mutator
+     * @param bool $failOnCorrupt 文件存在但 JSON 坏了时返回 null（计数器必须这样，
+     *                            否则坏文件会被当成“清零重来”，等于限流后门）
      */
-    public static function updateJson(string $file, callable $mutator): ?array
+    public static function updateJson(string $file, callable $mutator, bool $failOnCorrupt = false): ?array
     {
         self::ensureDir(dirname($file));
         $handle = @fopen($file, 'c+');
@@ -128,7 +130,13 @@ class Storage
                 return null;
             }
             $raw = stream_get_contents($handle);
-            $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+            $data = null;
+            if (is_string($raw) && trim($raw) !== '') {
+                $data = json_decode($raw, true);
+                if (!is_array($data) && $failOnCorrupt) {
+                    return null;
+                }
+            }
             if (!is_array($data)) {
                 $data = [];
             }

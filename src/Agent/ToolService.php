@@ -15,6 +15,8 @@ class ToolService
     private string $question;
     private string $category;
     private string $gender;
+    /** read_reference 的放行判定；null 表示不启用（供命令行/测试保持旧行为） */
+    private $canReadRef;
 
     private const BRANCH_WUXING = [
         '子' => '水', '丑' => '土', '寅' => '木', '卯' => '木', '辰' => '土', '巳' => '火',
@@ -28,9 +30,13 @@ class ToolService
         '申' => '15:00–17:00', '酉' => '17:00–19:00', '戌' => '19:00–21:00', '亥' => '21:00–23:00',
     ];
 
-    public function __construct(array $case = [], ?string $root = null)
+    /**
+     * @param callable|null $canReadRef (int $chunkId): bool —— 只允许展开本会话检索到过的片段
+     */
+    public function __construct(array $case = [], ?string $root = null, ?callable $canReadRef = null)
     {
         $this->root = $root ?: dirname(__DIR__, 2);
+        $this->canReadRef = $canReadRef;
         $this->chart = is_array($case['chart'] ?? null) && !empty($case['chart']['yaos']) ? $case['chart'] : null;
         $this->question = trim((string)($case['question'] ?? ''));
         $this->category = trim((string)($case['category'] ?? '其他')) ?: '其他';
@@ -434,6 +440,10 @@ class ToolService
     {
         $id = (int)($args['chunk_id'] ?? $args['id'] ?? -1);
         if ($id < 0) return $this->error('BAD_REFERENCE', '需要 chunk_id');
+        // 只放行本会话检索到过的片段：否则可以拿 id 遍历整本书（枚举存在性 + 抓正文）
+        if ($this->canReadRef !== null && !($this->canReadRef)($id)) {
+            return $this->error('REFERENCE_FORBIDDEN', '该片段不在本会话的检索结果内，请先 search_references');
+        }
         $c = (new KnowledgeBase($this->root))->getChunk($id);
         if (!$c) return $this->error('REFERENCE_NOT_FOUND', '片段不存在：' . $id);
         return $this->envelope(

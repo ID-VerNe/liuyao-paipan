@@ -32,6 +32,9 @@ class Quota
             'tools' => (int)(getenv('LIUYAO_MAX_TOOLS') ?: 16),
             'output_tokens' => (int)(getenv('LIUYAO_MAX_OUTPUT_TOKENS') ?: 4096),
             'mint_hour_ip' => (int)(getenv('LIUYAO_MAX_MINT_PER_HOUR_IP') ?: 30),
+            'tool_req_min_ip' => (int)(getenv('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP') ?: 60),
+            'tool_calls_session' => (int)(getenv('LIUYAO_MAX_TOOL_CALLS_PER_SESSION') ?: 240),
+            'tool_payload_bytes' => (int)(getenv('LIUYAO_MAX_TOOL_PAYLOAD_BYTES') ?: 2000000),
         ];
         $this->limits = array_merge($defaults, $overrides);
     }
@@ -50,6 +53,17 @@ class Quota
     public function consumeRequestIp(string $ip): array
     {
         return $this->consumeHourly('ip-' . hash('sha256', $ip), $this->limit('req_hour_ip', 60));
+    }
+
+    /**
+     * 每 IP 每分钟的工具调用配额（/tools.php）。
+     *
+     * 与 /llm.php 的小时配额分开计数：一次解卦会打十几次工具调用，
+     * 混在一起会把 LLM 配额提前耗尽。
+     */
+    public function consumeToolMinuteIp(string $ip): array
+    {
+        return $this->consumeWindow('tool-ip-' . hash('sha256', $ip), 60, $this->limit('tool_req_min_ip', 60));
     }
 
     /** 令牌签发频率；只在新建 session 时计数（续签不占额度） */
@@ -112,12 +126,36 @@ class Quota
             $d['hour_count'] = (int)($d['hour_count'] ?? 0) + 1;
             $result = ['ok' => true, 'remaining' => max(0, $limit - $d['hour_count'])];
             return $d;
-        });
+        }, true);
         if ($data === null) {
             return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         }
         if (!isset($result['remaining'])) {
             $result['remaining'] = max(0, $limit - (int)($data['hour_count'] ?? 0));
+        }
+        return $result;
+    }
+
+    /** 通用滑动窗口计数（窗口长度按秒），文件锁内判断+累加，失败即拒绝 */
+    private function consumeWindow(string $name, int $windowSeconds, int $limit): array
+    {
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        $data = Storage::updateJson($this->file($name), function (array $d) use ($windowSeconds, $limit, &$result): array {
+            $now = time();
+            if ((int)($d['window_start'] ?? 0) <= $now - $windowSeconds) {
+                $d['window_start'] = $now;
+                $d['window_count'] = 0;
+            }
+            if ((int)($d['window_count'] ?? 0) >= $limit) {
+                $result = ['ok' => false, 'error' => 'RATE_LIMITED'];
+                return $d;
+            }
+            $d['window_count'] = (int)($d['window_count'] ?? 0) + 1;
+            $result = ['ok' => true, 'remaining' => max(0, $limit - $d['window_count'])];
+            return $d;
+        }, true);
+        if ($data === null) {
+            return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         }
         return $result;
     }
