@@ -4,6 +4,7 @@ import type { AgentTraceItem, InterpretStatus } from '../../types/agent';
 import { useAgent } from '../../hooks/useAgent';
 import { copyText } from '../../lib/clipboard';
 import Markdown from '../atoms/Markdown';
+import { extractHeadings } from '../../lib/markdown';
 import Icon from '../atoms/Icon';
 
 const AUDIT_LABELS: Record<string, string> = {
@@ -109,9 +110,11 @@ export default function InterpretPanel({
   const running = status === 'running';
   const hasResult = markdown.length > 0;
   const toolCalls = trace.filter((t) => t.type === 'tool_call').length;
+  const headings = hasResult ? extractHeadings(markdown).filter((heading) => heading.level === 2) : [];
 
   const handleStart = useCallback(() => {
     setShowTrace(false);
+    if (status === 'paused') return;
     if (running) {
       stop();
       return;
@@ -119,7 +122,7 @@ export default function InterpretPanel({
     const q = question.trim();
     if (!q) return;
     void start({ chart, question: q, category: 'auto', gender });
-  }, [running, stop, question, chart, gender, start]);
+  }, [status, running, stop, question, chart, gender, start]);
 
   const handleCopy = useCallback(() => {
     if (!markdown) return;
@@ -139,7 +142,13 @@ export default function InterpretPanel({
     void continueRun(text);
   }, [answer, continueRun]);
 
-  const startLabel = running ? '停止解卦' : status === 'paused' ? '重新开始' : hasResult ? '重新解卦' : '开始解卦';
+  const startLabel = running
+    ? '停止解卦'
+    : status === 'paused'
+      ? '请先补充信息'
+      : hasResult
+        ? '重新解卦'
+        : '开始解卦';
 
   return (
     <section aria-busy={running} className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
@@ -208,7 +217,7 @@ export default function InterpretPanel({
           <button
             type="button"
             onClick={handleStart}
-            disabled={!running && !question.trim()}
+            disabled={status === 'paused' || (!running && !question.trim())}
             className={`min-h-11 rounded-full px-6 py-2.5 text-sm font-semibold transition-colors active:scale-[0.98] motion-reduce:transform-none ${
               running
                 ? 'bg-secondary text-white hover:opacity-90'
@@ -372,6 +381,19 @@ export default function InterpretPanel({
                 {meta ? `${meta.bengua} → ${meta.biangua}` : `${chart.bengua.name} → ${chart.biangua.name}`}
               </span>
             </div>
+            {headings.length > 0 && (
+              <nav aria-label="解卦稿章节" className="mb-4 flex flex-wrap gap-2">
+                {headings.map((heading) => (
+                  <a
+                    key={heading.id}
+                    href={`#${heading.id}`}
+                    className="inline-flex min-h-11 items-center rounded-full border border-border bg-background/70 px-3 text-xs font-semibold text-text-secondary transition-colors hover:border-primary hover:text-primary"
+                  >
+                    {heading.text}
+                  </a>
+                ))}
+              </nav>
+            )}
             <div className="mx-auto max-w-[42em]">
               <Markdown content={markdown} />
               {running && <span className="inline-block h-4 w-2 animate-pulse bg-primary/60 align-middle motion-reduce:animate-none" />}

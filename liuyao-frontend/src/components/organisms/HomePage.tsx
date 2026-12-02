@@ -15,6 +15,7 @@ import DivinationSetup from './DivinationSetup';
 import SiteHeader from './SiteHeader';
 import SiteFooter from './SiteFooter';
 import HistoryDialog from './HistoryDialog';
+import ResultActions from './ResultActions';
 import { AboutDialog, GlossaryDialog, PrivacyDialog } from './InfoDialogs';
 import Icon from '../atoms/Icon';
 
@@ -42,6 +43,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const [dialog, setDialog] = useState<'history' | 'privacy' | 'glossary' | 'about' | null>(null);
   const [restoreVersion, setRestoreVersion] = useState(0);
   const lastSavedRef = useRef('');
+  const requestedCoinsRef = useRef<readonly number[] | null>(null);
 
   // Fallback to mock data if the API fails and the user chooses to view an example.
   const effectiveResult = useFallback ? propResult ?? mockResult : apiResult;
@@ -161,6 +163,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setShareState('idle');
     setInterpretMarkdown('');
     setInterpretStatus('idle');
+    requestedCoinsRef.current = nextCoins ?? null;
     performDivination(nextCoins);
   }, [performDivination, question]);
 
@@ -171,6 +174,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setShareState('idle');
     setInterpretMarkdown('');
     setInterpretStatus('idle');
+    requestedCoinsRef.current = null;
     setDialog(null);
     reset();
   }, [reset]);
@@ -184,6 +188,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setInterpretMarkdown('');
     setInterpretStatus('idle');
     setDialog(null);
+    requestedCoinsRef.current = entry.coins;
     setRestoreVersion((value) => value + 1);
     restore(entry.result, entry.coins);
   }, [restore]);
@@ -191,8 +196,13 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const handleRetry = useCallback(() => {
     setUseFallback(false);
     if (!effectiveResult && question.trim()) setLockedQuestion(question.trim());
+    const retryCoins = !effectiveResult && error ? requestedCoinsRef.current : null;
+    if (retryCoins && retryCoins.length === 6) {
+      performDivination(retryCoins);
+      return;
+    }
     performDivination();
-  }, [effectiveResult, performDivination, question]);
+  }, [effectiveResult, error, performDivination, question]);
 
   const handleUseFallback = useCallback(() => {
     setUseFallback(true);
@@ -200,8 +210,14 @@ export default function HomePage({ result: propResult }: HomePageProps) {
 
   const handleExitFallback = useCallback(() => {
     setUseFallback(false);
-    performDivination();
-  }, [performDivination]);
+    setLockedQuestion('');
+    setCopied(false);
+    setShareState('idle');
+    setInterpretMarkdown('');
+    setInterpretStatus('idle');
+    requestedCoinsRef.current = null;
+    reset();
+  }, [reset]);
 
   const features = effectiveResult
     ? [
@@ -239,7 +255,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
         className="mx-auto max-w-[960px] space-y-6 px-4 py-8 outline-none sm:space-y-8 sm:py-12"
       >
         <div className="space-y-4 text-center">
-          <h1 className="font-headline text-4xl font-black tracking-widest text-primary sm:text-5xl">
+          <h1 className="font-headline text-4xl font-black tracking-[0.08em] text-primary sm:text-5xl">
             六爻排盘
           </h1>
           <p className="font-label text-xs tracking-normal text-text-secondary">
@@ -270,7 +286,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
               onClick={handleExitFallback}
               className="min-h-11 cursor-pointer rounded-full border border-amber-300 px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100"
             >
-              退出示例并重排
+              退出示例
             </button>
           </div>
         )}
@@ -410,6 +426,17 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             )}
             </div>
 
+            <ResultActions
+              canCopy={canCopy}
+              canShare={hasChart}
+              copied={copied}
+              shareState={shareState}
+              loading={loading}
+              onCopy={handleCopy}
+              onShare={handleShare}
+              onRecast={handleRetry}
+            />
+
             {useFallback ? (
               <section className="rounded-card border border-amber-200 bg-amber-50 p-5 text-sm leading-7 text-amber-900">
                 <p className="font-semibold">示例数据不参与 AI 解卦</p>
@@ -428,46 +455,17 @@ export default function HomePage({ result: propResult }: HomePageProps) {
               </div>
             )}
 
-            <div id="copy" className="flex scroll-mt-24 flex-col items-center gap-5 pt-6 sm:gap-6 sm:pt-12">
-              <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:gap-4">
-                {canCopy && (
-                  <button
-                    type="button"
-                    onClick={handleCopy}
-                    title="包含排盘、问题与已完成的解卦稿"
-                    className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-6 py-3 text-sm font-semibold text-white shadow-action transition-colors hover:bg-primary-hover active:scale-[0.98] motion-reduce:transform-none sm:w-auto"
-                  >
-                    <Icon name={copied ? 'check' : 'copy'} size={16} />
-                    {copied ? '已复制' : '复制全部'}
-                  </button>
-                )}
-                {hasChart && (
-                  <button
-                    type="button"
-                    onClick={handleShare}
-                    className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-6 py-3 text-sm font-semibold text-text-secondary transition-colors hover:border-primary hover:text-primary sm:w-auto"
-                  >
-                    <Icon name="share" size={16} />
-                    {shareState === 'copied'
-                      ? '已复制'
-                      : shareState === 'failed'
-                        ? '分享失败'
-                        : '分享文案'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  disabled={loading}
-                  className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-primary px-6 py-3 text-sm font-semibold text-primary transition-colors hover:bg-primary hover:text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-                >
-                  <Icon name="refresh" size={16} />
-                  重新排盘
-                </button>
-              </div>
+            <div className="space-y-2 pt-4 text-center">
               <p className="text-center text-xs leading-6 text-text-secondary">
                 提示：本系统基于京氏易传与增删卜易纳甲理论体系
               </p>
+              <a
+                href="#main"
+                className="inline-flex min-h-11 items-center justify-center gap-1 rounded-full px-3 text-xs font-semibold text-text-secondary transition-colors hover:text-primary"
+              >
+                <Icon name="chevron-up" size={16} />
+                回到顶部
+              </a>
             </div>
           </>
         )}
