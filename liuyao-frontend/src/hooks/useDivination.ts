@@ -7,6 +7,7 @@ export interface UseDivinationReturn {
   readonly loading: boolean;
   readonly error: string | null;
   readonly performDivination: (coins?: readonly number[]) => void;
+  readonly restore: (result: DivinationResult, coins: readonly number[] | null) => void;
   readonly reset: () => void;
   readonly coins: readonly number[] | null;
 }
@@ -74,5 +75,12 @@ export function useDivination(): UseDivinationReturn {
     setLoading(false);
   }, []);
 
-  return { result, loading, error, performDivination, reset, coins };
+  const restore = useCallback((nextResult: DivinationResult, nextCoins: readonly number[] | null) => {
+    setResult(nextResult);
+    setCoins(nextCoins);
+    setError(null);
+    setLoading(false);
+  }, []);
+
+  return { result, loading, error, performDivination, restore, reset, coins };
 }

@@ -7,6 +7,25 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192x192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icon-192x192.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#F5F0E8" />
+    <meta
+      name="description"
+      content="六爻排盘：先写问题，再一次起卦，查看纳甲、世应与六亲，并让 Agent 按盘面逐步解卦。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="六爻排盘 · 纳甲排盘与逐步解卦" />
+    <meta
+      property="og:description"
+      content="先写问题，再一次起卦；查看纳甲、世应与六亲，并让 Agent 按盘面逐步解卦。"
+    />
+    <meta property="og:image" content="/icon-192x192.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="六爻排盘 · 纳甲排盘与逐步解卦" />
+    <meta
+      name="twitter:description"
+      content="先写问题，再一次起卦；查看纳甲、世应与六亲，并让 Agent 按盘面逐步解卦。"
+    />
     <title>六爻排盘</title>
   </head>
   <body>
@@ -14,21 +33,48 @@
     <script type="module" src="/src/main.tsx"></script>
     <script type="text/javascript">
       (function () {
-          const intervalTime = 10;
-          function checkAndRemoveLink() {
-              const links = document.querySelectorAll('a');
-              let isRemoved = false;
-              links.forEach(link => {
-                  if (link.href === "http://host.coms.su/" && link.innerText.includes("Host Provided By ShanHuYun Free Hosting")) {
-                      link.parentNode.removeChild(link);
-                      isRemoved = true;
-                  }
-              });
-              if (isRemoved) {
-                  clearInterval(intervalId);
-              }
+        const TARGET_HREF = 'http://host.coms.su/';
+        const TARGET_TEXT = 'Host Provided By ShanHuYun Free Hosting';
+
+        function cleanHostLink(root) {
+          const links = (root || document).querySelectorAll('a');
+          for (const link of links) {
+            if (link.href === TARGET_HREF && (link.textContent || '').includes(TARGET_TEXT)) {
+              link.parentNode && link.parentNode.removeChild(link);
+              return true;
+            }
           }
-          let intervalId = setInterval(checkAndRemoveLink, intervalTime);
+          return false;
+        }
+
+        var observer = null;
+        function observe() {
+          if (observer || !window.MutationObserver || !document.body) return;
+          observer = new MutationObserver(function () {
+            if (cleanHostLink(document)) {
+              observer.disconnect();
+              observer = null;
+            }
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+          window.setTimeout(function () {
+            if (observer) {
+              observer.disconnect();
+              observer = null;
+            }
+          }, 15000);
+        }
+
+        function start() {
+          cleanHostLink(document);
+          observe();
+        }
+
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', start, { once: true });
+        } else {
+          start();
+        }
       })();
     </script>
   </body>

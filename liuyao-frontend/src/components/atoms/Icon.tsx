@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 
-export type IconName = 'copy' | 'check' | 'chevron-down' | 'chevron-up' | 'refresh';
+export type IconName = 'copy' | 'check' | 'chevron-down' | 'chevron-up' | 'refresh' | 'close' | 'share';
 
 export interface IconProps {
   readonly name: IconName;
@@ -22,6 +22,21 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M20 11a8 8 0 1 0-2.3 6.3" />
       <path d="M20 5v6h-6" />
+    </>
+  ),
+  close: (
+    <>
+      <path d="M6 6l12 12" />
+      <path d="M18 6L6 18" />
+    </>
+  ),
+  share: (
+    <>
+      <circle cx="18" cy="5" r="2.5" />
+      <circle cx="6" cy="12" r="2.5" />
+      <circle cx="18" cy="19" r="2.5" />
+      <path d="m8.2 10.8 7.6-4.3" />
+      <path d="m8.2 13.2 7.6 4.3" />
     </>
   ),
 };
