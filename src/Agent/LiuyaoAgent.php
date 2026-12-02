@@ -7,6 +7,11 @@ namespace LiuYao\Agent;
  *
  * 固定管线：取事实层 → 取证（参考书检索） → 组织提示词 → 模型执笔 / 规则稿。
  * 模型只做表达与取象，不参与排盘，也不允许改动事实层。
+ *
+ * 安全：网关地址 / 模型名 / API Key / CA 证书**只**来自环境变量与
+ * `agent-config.local.php`。构造函数第一个参数是为兼容旧调用保留的，
+ * 里面的 base_url / model / api_key / ca_bundle 一律忽略——旧 `agent.php`
+ * 会把请求体里的 `config` 原样传进来，等于让客户端换网关、换 key、换 CA。
  */
 class LiuyaoAgent
 {
@@ -20,6 +25,10 @@ class LiuyaoAgent
     {
         $this->root = $root ?: dirname(__DIR__, 2);
         $this->kb = new KnowledgeBase($this->root);
+        // 运行期传入的配置整体忽略（见类注释）；这里只留一条日志便于排查旧调用
+        if ($config !== []) {
+            error_log('liuyao: 忽略运行期传入的 LiuyaoAgent 配置，模型配置只来自环境变量与 agent-config.local.php');
+        }
         $local = [];
         $localFile = $this->root . '/agent-config.local.php';
         if (is_file($localFile)) {
@@ -34,33 +43,28 @@ class LiuyaoAgent
         };
         $this->cfg = [
             'base_url' => $pick([
-                $config['base_url'] ?? null,
                 getenv('LIUYAO_LLM_BASE') ?: null,
                 $local['base_url'] ?? null,
                 'https://silicon.yuuverne.site/magpie/v1',
             ]),
             'model' => $pick([
-                $config['model'] ?? null,
                 getenv('LIUYAO_LLM_MODEL') ?: null,
                 $local['model'] ?? null,
                 'coarena/gpt-6-luna',
             ]),
             'api_key' => $pick([
-                $config['api_key'] ?? null,
                 getenv('LIUYAO_LLM_KEY') ?: null,
                 $local['api_key'] ?? null,
             ]),
             'reasoning_effort' => $pick([
-                $config['reasoning_effort'] ?? null,
                 getenv('LIUYAO_LLM_REASONING') ?: null,
                 $local['reasoning_effort'] ?? null,
                 'max',
             ]),
-            'temperature' => (float)($config['temperature'] ?? 0.3),
-            // 0 表示不限制输出上限
-            'max_tokens' => (int)($config['max_tokens'] ?? ($local['max_tokens'] ?? 0)),
+            'temperature' => (float)($local['temperature'] ?? 0.3),
+            // 0 表示交给服务端默认上限（LlmProxy: 4096，硬顶 8192）
+            'max_tokens' => (int)($local['max_tokens'] ?? 0),
             'ca_bundle' => $pick([
-                $config['ca_bundle'] ?? null,
                 getenv('LIUYAO_CA_BUNDLE') ?: null,
                 $local['ca_bundle'] ?? null,
                 $this->root . '/certs/cacert.pem',

@@ -5,6 +5,7 @@
   只做“不该带的东西没带、该带的东西带了”这类硬检查：
     - 不许有 agent-config.local.php（或任何 *.local.php / agent-config*.php / 其备份副本）
     - 不许有 zip / 私钥文件（certs/ 下的 CA 根证书包是必需的，单独放行）
+    - 不许有旧入口 agent.php
     - 不许出现疑似密钥（调用 tools/scan-secrets.ps1）
     - 必需入口与运行时文件都在
 
@@ -61,6 +62,11 @@ Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyCont
         return $false
     } |
     ForEach-Object { $problems.Add("不应打包的敏感文件：" + $_.FullName.Substring($root.Length).TrimStart('\', '/')) }
+
+# 2b) 不能带旧入口 agent.php（它会把请求体里的 config 透传给 LiuyaoAgent，等于开一个换网关的口子）
+Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq 'agent.php' } |
+    ForEach-Object { $problems.Add("不应打包的旧入口：" + $_.FullName.Substring($root.Length).TrimStart('\', '/')) }
 
 # 3) 必需文件
 foreach ($rel in $Require) {
