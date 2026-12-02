@@ -142,7 +142,20 @@ export default function InterpretPanel({
   const startLabel = running ? '停止解卦' : status === 'paused' ? '重新开始' : hasResult ? '重新解卦' : '开始解卦';
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+    <section aria-busy={running} className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {error
+          ? ''
+          : running
+            ? 'Agent 正在解卦。'
+            : status === 'paused'
+              ? 'Agent 需要补充信息，已暂停。'
+              : status === 'done'
+                ? '解卦完成。'
+                : status === 'aborted'
+                  ? '解卦已停止。'
+                  : ''}
+      </p>
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-6 py-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -346,7 +359,7 @@ export default function InterpretPanel({
 
         {running && !hasResult && (
           <div className="py-4 text-center text-sm text-text-muted">
-            <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" />
+            <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" aria-hidden="true" />
             Agent 正在逐步探索…
           </div>
         )}
