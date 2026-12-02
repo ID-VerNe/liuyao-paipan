@@ -118,6 +118,8 @@ LLM 决定下一步
 
 `POST /tools.php`，Body `{tool, args, case}`，返回 `{ok, summary, data, refs, next, warnings}`。
 
+`POST /tools.php` 与 `GET /tools.php?action=stats` 都需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。`read_reference` 只能展开本会话 `search_references` 检索到过的片段，其余返回 `REFERENCE_FORBIDDEN`；`stats` 只回 `chunks/terms/books` 三个计数。限额：`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）、`LIUYAO_MAX_TOOL_PAYLOAD_BYTES`（默认 2MB）。
+
 | 工具 | 作用 |
 |---|---|
 | `classify_question` | 参考分类、时间范围、自占/代占；最终类别由 Agent 判断 |
@@ -178,7 +180,7 @@ return [
 ];
 ```
 
-`/llm.php` 的 `max_tokens`、`model`、`temperature` 由服务端决定，客户端传值会被忽略；接口只支持非流式（`stream:true` 返回 400），输出上限可用 `LIUYAO_MAX_OUTPUT_TOKENS` 调整（默认 4096，硬顶 8192）。`POST /llm.php` 需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。
+`/llm.php` 的 `max_tokens`、`model`、`temperature` 由服务端决定，客户端传值会被忽略；接口只支持非流式（`stream:true` 返回 400），输出上限可用 `LIUYAO_MAX_OUTPUT_TOKENS` 调整（默认 4096，硬顶 8192）。`POST /llm.php` 与 `/tools.php` 都需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。
 
 环境变量：`LIUYAO_LLM_BASE`、`LIUYAO_LLM_MODEL`、`LIUYAO_LLM_KEY`、`LIUYAO_LLM_REASONING`、`LIUYAO_CONFIG_FILE`、`LIUYAO_CA_BUNDLE`。
 

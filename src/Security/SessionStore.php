@@ -158,6 +158,35 @@ class SessionStore
         return $data === null ? ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'] : $result;
     }
 
+    /**
+     * 会话内工具调用计数 +1；超过上限返回 QUOTA_EXCEEDED（不计数）。
+     *
+     * 与 requests 分开记：一次解卦会有十几次工具调用，不能共用 LLM 请求额度。
+     *
+     * @return array{ok: bool, tool_calls?: int, error?: string}
+     */
+    public function consumeToolCall(int $id, int $maxCalls): array
+    {
+        if ($id <= 0 || !is_file($this->file($id))) {
+            return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+        }
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        $data = Storage::updateJson($this->file($id), function (array $d) use ($maxCalls, &$result): array {
+            if (!$d) {
+                $result = ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+                return $d;
+            }
+            if ((int)($d['tool_calls'] ?? 0) >= $maxCalls) {
+                $result = ['ok' => false, 'error' => 'QUOTA_EXCEEDED'];
+                return $d;
+            }
+            $d['tool_calls'] = (int)($d['tool_calls'] ?? 0) + 1;
+            $result = ['ok' => true, 'tool_calls' => $d['tool_calls']];
+            return $d;
+        });
+        return $data === null ? ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'] : $result;
+    }
+
     /** 记录本会话被允许展开的 chunk id（由 search_references 返回） */
     public function addRef(int $id, int $chunkId): void
     {
