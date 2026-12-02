@@ -43,6 +43,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const [interpretStatus, setInterpretStatus] = useState<InterpretStatus>('idle');
   const [dialog, setDialog] = useState<'history' | 'privacy' | 'glossary' | 'about' | null>(null);
   const [restoreVersion, setRestoreVersion] = useState(0);
+  const [waitSeconds, setWaitSeconds] = useState(0);
   const lastSavedRef = useRef('');
   const requestedCoinsRef = useRef<readonly number[] | null>(null);
 
@@ -55,6 +56,16 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setInterpretMarkdown('');
     setInterpretStatus('idle');
   }, [effectiveResult]);
+
+  useEffect(() => {
+    if (!loading) {
+      setWaitSeconds(0);
+      return;
+    }
+    setWaitSeconds(0);
+    const timer = window.setInterval(() => setWaitSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [loading]);
 
   // 起卦成功后自动留一份本地历史；示例盘与无问题盘不写入。
   useEffect(() => {
@@ -295,7 +306,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
         )}
 
         {loading && !effectiveResult && (
-          <ResultSkeleton />
+          <ResultSkeleton waitSeconds={waitSeconds} />
         )}
 
         {error && !effectiveResult && (
@@ -432,7 +443,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             />
             {loading && effectiveResult && !useFallback && (
               <p role="status" className="rounded-card border border-border/70 bg-background/50 px-4 py-3 text-center text-xs leading-6 text-text-secondary">
-                正在重新排盘，仍显示上一次盘面（{effectiveResult.time}）…
+                正在重新排盘，仍显示上一次盘面（{effectiveResult.time}）…{waitSeconds >= 3 ? ` 已等待 ${waitSeconds} 秒。` : ''}
               </p>
             )}
 
@@ -447,6 +458,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
                   key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}-${restoreVersion}-${revision}`}
                   chart={effectiveResult}
                   question={lockedQuestion}
+                  busy={loading}
                   onEditQuestion={handleEditQuestion}
                   onMarkdownChange={setInterpretMarkdown}
                   onStatusChange={setInterpretStatus}

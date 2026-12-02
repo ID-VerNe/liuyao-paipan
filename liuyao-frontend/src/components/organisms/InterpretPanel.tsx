@@ -79,6 +79,7 @@ export interface InterpretPanelProps {
   readonly onEditQuestion?: () => void;
   readonly onMarkdownChange?: (markdown: string) => void;
   readonly onStatusChange?: (status: InterpretStatus) => void;
+  readonly busy?: boolean;
 }
 
 export default function InterpretPanel({
@@ -87,6 +88,7 @@ export default function InterpretPanel({
   onEditQuestion,
   onMarkdownChange,
   onStatusChange,
+  busy = false,
 }: InterpretPanelProps) {
   const [gender, setGender] = useState('未指定');
   const [copied, setCopied] = useState(false);
@@ -117,6 +119,7 @@ export default function InterpretPanel({
 
   const handleStart = useCallback(() => {
     setShowTrace(false);
+    if (busy && !running) return;
     if (status === 'paused') return;
     if (running) {
       stop();
@@ -125,7 +128,7 @@ export default function InterpretPanel({
     const q = question.trim();
     if (!q) return;
     void start({ chart, question: q, category: 'auto', gender });
-  }, [status, running, stop, question, chart, gender, start]);
+  }, [busy, status, running, stop, question, chart, gender, start]);
 
   const handleCopy = useCallback(() => {
     if (!markdown) return;
@@ -220,7 +223,7 @@ export default function InterpretPanel({
           <button
             type="button"
             onClick={handleStart}
-            disabled={status === 'paused' || (!running && !question.trim())}
+            disabled={status === 'paused' || (!running && !question.trim()) || (busy && !running)}
             className={`min-h-11 rounded-full px-6 py-2.5 text-sm font-semibold transition-colors active:scale-[0.98] motion-reduce:transform-none ${
               running
                 ? 'bg-secondary text-white hover:opacity-90'
@@ -280,7 +283,7 @@ export default function InterpretPanel({
                 <button
                   type="button"
                   onClick={handleContinue}
-                  disabled={!answer.trim()}
+                  disabled={!answer.trim() || busy}
                   className="min-h-11 rounded-full bg-amber-800 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-amber-900 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   继续解卦
@@ -292,14 +295,16 @@ export default function InterpretPanel({
               <button
                 type="button"
                 onClick={() => { void continueRun('用户明确选择按感情（婚姻/感情）事项继续解读，请继续。', '感情'); }}
-                className="min-h-11 rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                disabled={busy}
+                className="min-h-11 rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 按感情继续
               </button>
               <button
                 type="button"
                 onClick={() => { void continueRun('用户明确选择按事业事项继续解读，请继续。', '事业'); }}
-                className="min-h-11 rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                disabled={busy}
+                className="min-h-11 rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 按事业继续
               </button>

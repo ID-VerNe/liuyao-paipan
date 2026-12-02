@@ -1,7 +1,13 @@
-export default function ResultSkeleton() {
+export interface ResultSkeletonProps {
+  readonly waitSeconds?: number;
+}
+
+export default function ResultSkeleton({ waitSeconds = 0 }: ResultSkeletonProps) {
   return (
     <div className="space-y-6">
-      <p className="text-center text-sm text-text-secondary">正在排盘，请稍候。</p>
+      <p className="text-center text-sm text-text-secondary">
+        正在排盘，请稍候。{waitSeconds >= 3 ? ` 已等待 ${waitSeconds} 秒。` : ''}
+      </p>
       <div aria-hidden="true" className="space-y-6">
         <div className="grid grid-cols-2 gap-4 rounded-card border border-border bg-card p-5 shadow-card max-[359px]:grid-cols-1 sm:p-6">
           {[0, 1, 2, 3].map((item) => (

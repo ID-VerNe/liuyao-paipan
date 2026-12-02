@@ -31,7 +31,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
         <p className="font-label text-xs font-semibold uppercase tracking-[0.18em] text-primary">六爻排盘</p>
         <h1 className="mt-4 font-headline text-3xl font-black text-primary sm:text-4xl">页面暂时出了点问题</h1>
         <p className="mt-4 max-w-md text-sm leading-7 text-text-secondary">
-          排盘数据仍保存在本机，不会因为这次渲染错误被清空。你可以先返回排盘；如果问题持续，再重新加载页面。
+          排盘历史仍保存在本机；返回排盘后可在页头「排盘历史」中查看。如果问题持续，再重新加载页面。
         </p>
         <div className="mt-8 flex w-full flex-col justify-center gap-3 sm:flex-row">
           <button
