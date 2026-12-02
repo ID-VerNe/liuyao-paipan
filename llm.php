@@ -3,8 +3,14 @@
 /**
  * 服务端 LLM 代理入口
  *
- * GET  ?action=health  返回模型配置状态（不返回 Key）
- * POST { messages, tools?, tool_choice?, stream? }
+ * GET  ?action=health  返回模型配置状态（不返回 Key / base_url）
+ * POST { messages, tools?, tool_choice? }
+ *
+ * 认证：X-Liuyao-Token（由 /api.php?action=session 签发），服务端校验 HMAC 签名、
+ *       会话过期与 IP/UA 绑定；不再存在“无 Origin 直接放行”的匿名通道。
+ * 配额：每 session 请求数、每 IP 小时请求数、每 IP 日 token、全局日 token。
+ * 上限：消息条数/长度、工具数量与白名单；输出 token 由服务端封顶，客户端传的无效。
+ * 传输：只支持非流式，stream:true 直接拒绝（避免长连接占满 PHP worker）。
  *
  * 前端永远不接触 API Key；base_url / model / reasoning 由服务端
  * agent-config.local.php 或环境变量决定。
@@ -14,15 +20,30 @@ ini_set('display_errors', 0);
 ini_set('zlib.output_compression', '0');
 error_reporting(E_ALL);
 date_default_timezone_set('Asia/Shanghai');
-set_time_limit(0);
+set_time_limit(240);
 
 require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\LlmProxy;
+use LiuYao\Security\LlmRequestValidator;
+use LiuYao\Security\RequestGuard;
 
 header('Cache-Control: no-cache');
 header('X-Content-Type-Options: nosniff');
 
+function llm_reply_error(int $status, string $error, string $message = ''): void
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    $payload = ['ok' => false, 'error' => $error];
+    if ($message !== '') {
+        $payload['message'] = $message;
+    }
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// Origin 只当 CSRF 防护：无 Origin 的脚本请求同样必须带令牌，它不是认证边界。
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($origin !== '') {
     $originHost = parse_url($origin, PHP_URL_HOST) ?: '';
@@ -30,10 +51,7 @@ if ($origin !== '') {
     $host = preg_replace('/:\d+$/', '', $host);
     $allowed = [$host, 'localhost', '127.0.0.1'];
     if (!in_array($originHost, $allowed, true)) {
-        http_response_code(403);
-        header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['ok' => false, 'error' => 'FORBIDDEN_ORIGIN'], JSON_UNESCAPED_UNICODE);
-        exit;
+        llm_reply_error(403, 'FORBIDDEN_ORIGIN');
     }
 }
 
@@ -53,65 +71,70 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
-    http_response_code(405);
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['ok' => false, 'error' => 'METHOD_NOT_ALLOWED'], JSON_UNESCAPED_UNICODE);
-    exit;
+    header('Allow: GET, POST');
+    llm_reply_error(405, 'METHOD_NOT_ALLOWED');
 }
 
+// 1) 认证：未认证请求不消耗配额，也打不到上游
+$guard = new RequestGuard();
+$auth = $guard->authenticate($_SERVER);
+if (!$auth['ok']) {
+    llm_reply_error(401, (string)($auth['error'] ?? 'UNAUTHORIZED'), '需要有效的会话令牌');
+}
+
+$sid = (int)$auth['sid'];
+$ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+$limits = $guard->quota()->limits();
+
+// 2) 会话内请求配额
+$sessionQuota = $guard->sessions()->consumeRequest($sid, (int)($limits['req_session'] ?? 40));
+if (!$sessionQuota['ok']) {
+    $error = (string)($sessionQuota['error'] ?? 'QUOTA_EXCEEDED');
+    llm_reply_error($error === 'STORAGE_UNAVAILABLE' ? 503 : 429, $error, '当前会话请求次数已达上限');
+}
+
+// 3) 每 IP 小时请求配额（换令牌也绕不开）
+$ipQuota = $guard->quota()->consumeRequestIp($ip);
+if (!$ipQuota['ok']) {
+    $error = (string)($ipQuota['error'] ?? 'RATE_LIMITED');
+    llm_reply_error($error === 'STORAGE_UNAVAILABLE' ? 503 : 429, $error, '请求过于频繁，请稍后再试');
+}
+
+// 4) 请求体校验
 $raw = file_get_contents('php://input');
 $body = json_decode($raw ?: '{}', true);
-if (!is_array($body) || empty($body['messages']) || !is_array($body['messages'])) {
-    http_response_code(400);
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['ok' => false, 'error' => 'BAD_REQUEST', 'message' => '缺少 messages'], JSON_UNESCAPED_UNICODE);
-    exit;
+if (!is_array($body)) {
+    llm_reply_error(400, 'BAD_REQUEST', '请求体不是合法 JSON');
 }
 
-// 简单限流：每 IP 每小时 120 次，避免公开页被刷模型额度
-$ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
-$dir = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'liuyao-llm-rate';
-@mkdir($dir, 0777, true);
-$rateFile = $dir . DIRECTORY_SEPARATOR . sha1($ip) . '.json';
-$now = time();
-$hits = [];
-if (is_file($rateFile)) {
-    $tmp = json_decode(file_get_contents($rateFile), true);
-    if (is_array($tmp)) $hits = $tmp;
+$validator = new LlmRequestValidator($limits);
+$valid = $validator->validate($body);
+if (!$valid['ok']) {
+    llm_reply_error(400, (string)($valid['error'] ?? 'BAD_REQUEST'), (string)($valid['message'] ?? ''));
 }
-$hits = array_values(array_filter($hits, fn($t) => is_int($t) && $t > $now - 3600));
-if (count($hits) >= 120) {
-    http_response_code(429);
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['ok' => false, 'error' => 'RATE_LIMITED', 'message' => '请求过于频繁，请稍后再试'], JSON_UNESCAPED_UNICODE);
-    exit;
-}
-$hits[] = $now;
-@file_put_contents($rateFile, json_encode($hits), LOCK_EX);
 
-$stream = !empty($body['stream']);
-if ($stream) {
-    header('Content-Type: text/event-stream; charset=utf-8');
-    header('X-Accel-Buffering: no');
-    @ob_end_flush();
-    try {
-        $proxy->stream($body, function (string $chunk): void {
-            echo $chunk;
-            @flush();
-        });
-    } catch (Throwable $e) {
-        echo "event: error\n";
-        echo 'data: ' . json_encode(['message' => $e->getMessage()], JSON_UNESCAPED_UNICODE) . "\n\n";
-        @flush();
-    }
-    exit;
+// 5) 预算熔断：先按输入长度估一个下限，再在实际 usage 回来时补记
+$estimate = (int)($valid['estimated_tokens'] ?? ((int)ceil(((int)($valid['chars'] ?? 0)) / 4) + 512));
+$budget = $guard->quota()->checkBudget($ip, $estimate);
+if (!$budget['ok']) {
+    $error = (string)($budget['error'] ?? 'BUDGET_EXHAUSTED');
+    llm_reply_error($error === 'BUDGET_EXHAUSTED' ? 503 : 429, $error, '模型额度已用尽，请稍后再试');
 }
 
 header('Content-Type: application/json; charset=utf-8');
 try {
-    $res = $proxy->chat($body);
-    echo json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $response = $proxy->chat($body);
 } catch (Throwable $e) {
-    http_response_code(502);
-    echo json_encode(['ok' => false, 'error' => 'LLM_ERROR', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    // 细节只进服务端日志，响应不暴露上游模型标识 / request id / 内部路径
+    error_log('liuyao llm: ' . $e->getMessage());
+    llm_reply_error(502, 'LLM_ERROR', '模型服务暂不可用，请稍后再试');
 }
+
+$usage = (int)($response['usage']['total_tokens'] ?? 0);
+if ($usage <= 0) {
+    $usage = $estimate;
+}
+$guard->quota()->recordTokens($ip, $usage);
+$guard->sessions()->addTokens($sid, $usage);
+
+echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

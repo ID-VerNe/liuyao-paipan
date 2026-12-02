@@ -5,6 +5,7 @@ import type {
   ToolEnvelope,
 } from '../types/agent';
 import { parseJsonLoose } from '../lib/parseJson';
+import { authFetch } from '../lib/session';
 
 export interface AgentToolSchema {
   readonly type: 'function';
@@ -249,7 +250,7 @@ async function postTool(
   agentCase: AgentCase,
   signal?: AbortSignal,
 ): Promise<ToolsResponse> {
-  const response = await fetch('/tools.php', {
+  const response = await authFetch('/tools.php', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

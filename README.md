@@ -174,11 +174,21 @@ return [
     'model' => 'coarena/gpt-6-luna',
     'api_key' => 'sk-...',       // 只放服务端
     'reasoning_effort' => 'max',
-    'max_tokens' => 0,           // 0 = 不限制输出
+    'max_tokens' => 0,           // 0 = 用默认上限 4096；服务端硬上限 8192
 ];
 ```
 
+`/llm.php` 的 `max_tokens`、`model`、`temperature` 由服务端决定，客户端传值会被忽略；接口只支持非流式（`stream:true` 返回 400），输出上限可用 `LIUYAO_MAX_OUTPUT_TOKENS` 调整（默认 4096，硬顶 8192）。`POST /llm.php` 需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。
+
 环境变量：`LIUYAO_LLM_BASE`、`LIUYAO_LLM_MODEL`、`LIUYAO_LLM_KEY`、`LIUYAO_LLM_REASONING`、`LIUYAO_CONFIG_FILE`、`LIUYAO_CA_BUNDLE`。
+
+### 会话与配额（`src/Security`）
+
+- `LIUYAO_SESSION_SECRET`：会话令牌签名密钥，至少 32 个字符；不设置时自动生成到下方安全数据目录，只生成一次。
+- `LIUYAO_SEC_DIR`：会话、配额与密钥文件的存放目录，**必须在 Web 根目录之外**（默认 `sys_get_temp_dir()/liuyao-sec`，若指向 Web 根内会直接报错）。Web 根判定依赖 `$_SERVER['DOCUMENT_ROOT']`；CLI 下该值不存在时不做此项校验，部署时请确保目录本身在站点根之外。
+- 配额可用 `LIUYAO_MAX_REQ_PER_HOUR_IP`、`LIUYAO_MAX_REQ_PER_SESSION`、`LIUYAO_MAX_TOKENS_PER_IP_DAY`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`、`LIUYAO_MAX_MINT_PER_HOUR_IP` 调整。
+- 多机部署时各机器独立计数与密钥；当前部署形态是单虚拟主机。
+
 
 ### 本地开发
 

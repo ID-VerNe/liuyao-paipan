@@ -1,0 +1,365 @@
+<?php
+/**
+ * 安全基础层单测：令牌、会话、配额、请求校验。
+ *
+ * 全部使用临时目录与显式测试密钥，不读取仓库里的 agent-config.local.php，
+ * 也不发送任何网络请求。
+ */
+
+$secRoot = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'liuyao-sec-test-' . bin2hex(random_bytes(6));
+@mkdir($secRoot, 0700, true);
+putenv('LIUYAO_SEC_DIR=' . $secRoot);
+
+require_once __DIR__ . '/../autoloader.php';
+
+use LiuYao\Security\LlmRequestValidator;
+use LiuYao\Security\Quota;
+use LiuYao\Security\RequestGuard;
+use LiuYao\Security\SessionStore;
+use LiuYao\Security\Storage;
+use LiuYao\Security\TokenService;
+
+$pass = 0;
+$fail = 0;
+
+function ok(bool $cond, string $label): void
+{
+    global $pass, $fail;
+    if ($cond) {
+        $pass++;
+        return;
+    }
+    $fail++;
+    echo "  [FAIL] {$label}\n";
+}
+
+function eq($expected, $actual, string $label): void
+{
+    global $pass, $fail;
+    if ($expected === $actual) {
+        $pass++;
+        return;
+    }
+    $fail++;
+    echo "  [FAIL] {$label}\n";
+    echo '     期望: ' . var_export($expected, true) . "\n";
+    echo '     实际: ' . var_export($actual, true) . "\n";
+}
+
+echo "=== 安全基础层 ===\n";
+
+// ---------------------------------------------------------------- Storage
+echo "[Storage]\n";
+$file = $secRoot . '/demo.json';
+ok(Storage::writeJson($file, ['a' => 1, 'b' => '两个']), 'writeJson 成功');
+eq(['a' => 1, 'b' => '两个'], Storage::readJson($file), 'readJson 读回一致');
+ok(Storage::readJson($secRoot . '/missing.json') === null, '缺失文件返回 null');
+
+// 加锁读改写
+$counter = $secRoot . '/counter.json';
+Storage::updateJson($counter, fn(array $d) => ['n' => 1]);
+Storage::updateJson($counter, fn(array $d) => ['n' => (int)$d['n'] + 1]);
+eq(2, (int)(Storage::readJson($counter)['n'] ?? 0), 'updateJson 累加两次得 2');
+
+// 密钥只生成一次
+$k1 = Storage::secretKey();
+$k2 = Storage::secretKey();
+eq($k1, $k2, '密钥稳定');
+eq(64, strlen($k1), '密钥长度 64 hex');
+
+// ---------------------------------------------------------------- Token
+echo "[TokenService]\n";
+$tokens = new TokenService('unit-test-secret', 1800);
+$before = time();
+$issued = $tokens->issue(42);
+$after = time();
+ok(isset($issued['token']) && str_starts_with($issued['token'], 'v1.'), '令牌格式 v1.*');
+ok($issued['expires_at'] >= $before + 1800 && $issued['expires_at'] <= $after + 1800, '过期时间约等于 now+ttl');
+
+$verified = $tokens->verify($issued['token']);
+ok($verified['ok'] === true, '令牌校验通过');
+eq(42, $verified['sid'] ?? 0, 'sid 一致');
+
+// 篡改 payload（把 sid 改掉），签名不变
+$parts = explode('.', $issued['token']);
+$payload = json_decode((string)TokenService::b64UrlDecode($parts[1]), true);
+$payload['sid'] = 43;
+$tamperedPayload = 'v1.' . TokenService::b64UrlEncode((string)json_encode($payload)) . '.' . $parts[2];
+eq('BAD_SIGNATURE', $tokens->verify($tamperedPayload)['error'] ?? '', '篡改 payload 被拒');
+
+// 篡改签名
+$badSig = 'v1.' . $parts[1] . '.' . TokenService::b64UrlEncode('bogus-signature');
+eq('BAD_SIGNATURE', $tokens->verify($badSig)['error'] ?? '', '篡改签名被拒');
+
+// 换密钥
+eq('BAD_SIGNATURE', (new TokenService('another-secret'))->verify($issued['token'])['error'] ?? '', '换密钥被拒');
+
+// 过期
+$expired = $tokens->issue(42, -10);
+eq('TOKEN_EXPIRED', $tokens->verify($expired['token'])['error'] ?? '', '过期令牌被拒');
+
+// 畸形
+eq('BAD_TOKEN', $tokens->verify('not-a-token')['error'] ?? '', '畸形令牌被拒');
+eq('BAD_TOKEN', $tokens->verify('v1..')['error'] ?? '', '空 payload 被拒');
+
+// ---------------------------------------------------------------- Session
+echo "[SessionStore]\n";
+$sdir = $secRoot . '/sessions';
+$store = new SessionStore($sdir, 1800);
+$session = $store->create('1.2.3.4', 'UA-A');
+ok($session['id'] > 0, 'session id 为正整数');
+ok(strlen($session['ip_hash']) === 64, 'IP 以哈希形式保存');
+ok(!isset($session['ip']), '不保存明文 IP');
+eq($session['id'], ($store->read($session['id'])['id'] ?? 0), 'read 能取回会话');
+
+$touch = $store->touch($session['id'], '1.2.3.4', 'UA-A');
+ok($touch['ok'] === true, '同 IP/UA 绑定校验通过');
+eq('TOKEN_IP_MISMATCH', $store->touch($session['id'], '5.6.7.8', 'UA-A')['error'] ?? '', '换 IP 被拒');
+eq('TOKEN_UA_MISMATCH', $store->touch($session['id'], '1.2.3.4', 'UA-B')['error'] ?? '', '换 UA 被拒');
+eq('SESSION_NOT_FOUND', $store->touch(99999999, '1.2.3.4', 'UA-A')['error'] ?? '', '未知会话被拒');
+
+// 跨实例可见
+$other = new SessionStore($sdir, 1800);
+ok($other->read($session['id']) !== null, '新实例能读到同一会话');
+
+// 过期
+$expiredSession = (new SessionStore($sdir, -5))->create('9.9.9.9', 'UA-X');
+ok((new SessionStore($sdir, 1800))->read($expiredSession['id']) === null, '过期会话 read 返回 null');
+eq('TOKEN_EXPIRED', $store->touch($expiredSession['id'], '9.9.9.9', 'UA-X')['error'] ?? '', '过期会话 touch 被拒');
+
+// 会话内请求上限
+$quotaSession = $store->create('7.7.7.7', 'UA-Q');
+ok($store->consumeRequest($quotaSession['id'], 2)['ok'] === true, '第 1 次请求通过');
+ok($store->consumeRequest($quotaSession['id'], 2)['ok'] === true, '第 2 次请求通过');
+eq('QUOTA_EXCEEDED', $store->consumeRequest($quotaSession['id'], 2)['error'] ?? '', '第 3 次被配额拒绝');
+eq(2, (int)($store->read($quotaSession['id'])['requests'] ?? 0), '被拒的请求不计数');
+
+// 引用记录
+ok($store->hasRef($session['id'], 12) === false, '未授权引用为 false');
+$store->addRef($session['id'], 12);
+ok($store->hasRef($session['id'], 12) === true, '授权后可读 12');
+ok($store->hasRef($session['id'], 13) === false, '未授权 13 仍不可读');
+
+// token 用量
+$store->addTokens($session['id'], 100);
+$store->addTokens($session['id'], 50);
+eq(150, (int)($store->read($session['id'])['tokens'] ?? 0), '会话 token 累加 150');
+
+// touch 走文件锁，不能覆盖并发写入的计数
+$snapshot = $store->read($session['id']);
+$store->touch($session['id'], '1.2.3.4', 'UA-A');
+$after = $store->read($session['id']);
+eq((int)($snapshot['requests'] ?? 0), (int)($after['requests'] ?? 0), 'touch 不丢 requests');
+eq(150, (int)($after['tokens'] ?? 0), 'touch 不丢 tokens');
+eq(true, $store->hasRef($session['id'], 12), 'touch 不丢 refs');
+
+// 续签不占签发额度：同一会话续签不应消耗 mint 配额
+$mintGuard = new RequestGuard(
+    new TokenService('mint-secret', 1800),
+    new SessionStore($secRoot . '/mint-sessions', 1800),
+    new Quota($secRoot . '/mint-quota', ['mint_hour_ip' => 1])
+);
+$mintServer = ['REMOTE_ADDR' => '12.12.12.12', 'HTTP_USER_AGENT' => 'UA-M'];
+$mint1 = $mintGuard->issue($mintServer);
+ok($mint1['ok'] === true, '首次签发占用 1 次额度');
+$mint2 = $mintGuard->issue($mintServer + ['HTTP_X_LIUYAO_TOKEN' => $mint1['token']]);
+ok($mint2['ok'] === true, '续签不占签发额度');
+eq('RATE_LIMITED', $mintGuard->issue($mintServer)['error'] ?? '', '额度用尽后新签发被限');
+
+// Web 根目录防护：安全目录指向 Web 根内必须报错
+$oldDocRoot = $_SERVER['DOCUMENT_ROOT'] ?? null;
+$_SERVER['DOCUMENT_ROOT'] = $secRoot;
+putenv('LIUYAO_SEC_DIR=' . $secRoot . DIRECTORY_SEPARATOR . 'inside-web');
+$webRootRejected = false;
+try {
+    Storage::dataDir();
+} catch (\RuntimeException $e) {
+    $webRootRejected = true;
+}
+ok($webRootRejected, '安全数据目录位于 Web 根内时拒绝启动');
+
+// 尚不存在的多级嵌套目录也要拦住（不能靠 realpath）
+putenv('LIUYAO_SEC_DIR=' . $secRoot . DIRECTORY_SEPARATOR . 'deep' . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'b');
+$nestedRejected = false;
+try {
+    Storage::dataDir();
+} catch (\RuntimeException $e) {
+    $nestedRejected = true;
+}
+ok($nestedRejected, 'Web 根内不存在的嵌套目录被拒绝');
+
+// 同前缀的兄弟目录不能误伤
+putenv('LIUYAO_SEC_DIR=' . $secRoot . '-sibling');
+$siblingOk = true;
+try {
+    Storage::dataDir();
+} catch (\RuntimeException $e) {
+    $siblingOk = false;
+}
+ok($siblingOk, 'Web 根同前缀的兄弟目录允许');
+@rmdir($secRoot . '-sibling');
+
+putenv('LIUYAO_SEC_DIR=' . $secRoot);
+if ($oldDocRoot === null) {
+    unset($_SERVER['DOCUMENT_ROOT']);
+} else {
+    $_SERVER['DOCUMENT_ROOT'] = $oldDocRoot;
+}
+
+// 环境密钥强度校验
+putenv('LIUYAO_SESSION_SECRET=too-short');
+$shortKeyRejected = false;
+try {
+    Storage::secretKey();
+} catch (\RuntimeException $e) {
+    $shortKeyRejected = true;
+}
+ok($shortKeyRejected, '过短的 LIUYAO_SESSION_SECRET 被拒绝');
+putenv('LIUYAO_SESSION_SECRET');
+
+// ---------------------------------------------------------------- Quota
+echo "[Quota]\n";
+$qdir = $secRoot . '/quota';
+$quota = new Quota($qdir, [
+    'req_hour_ip' => 2,
+    'mint_hour_ip' => 2,
+    'tokens_ip_day' => 100,
+    'tokens_global_day' => 200,
+]);
+
+ok($quota->consumeRequestIp('1.1.1.1')['ok'] === true, 'IP 请求计数 1');
+ok($quota->consumeRequestIp('1.1.1.1')['ok'] === true, 'IP 请求计数 2');
+eq('RATE_LIMITED', $quota->consumeRequestIp('1.1.1.1')['error'] ?? '', 'IP 请求第 3 次被限');
+ok($quota->consumeRequestIp('2.2.2.2')['ok'] === true, '不同 IP 独立计数');
+
+ok($quota->consumeMint('3.3.3.3')['ok'] === true, '签发计数 1');
+ok($quota->consumeMint('3.3.3.3')['ok'] === true, '签发计数 2');
+eq('RATE_LIMITED', $quota->consumeMint('3.3.3.3')['error'] ?? '', '签发第 3 次被限');
+
+eq(0, $quota->tokensTodayIp('8.8.8.8'), '初始 IP token 为 0');
+$quota->recordTokens('8.8.8.8', 60);
+eq(60, $quota->tokensTodayIp('8.8.8.8'), 'IP token 累计 60');
+eq(60, $quota->tokensTodayGlobal(), '全局 token 累计 60');
+ok($quota->checkBudget('8.8.8.8', 30)['ok'] === true, '90 <= 100 预算通过');
+eq('IP_BUDGET_EXCEEDED', $quota->checkBudget('8.8.8.8', 50)['error'] ?? '', '110 > 100 被 IP 预算拒绝');
+
+$quota->recordTokens('9.9.9.9', 150);
+eq('BUDGET_EXHAUSTED', $quota->checkBudget('10.10.10.10', 0)['error'] ?? '', '全局 210 > 200 被熔断');
+
+// 跨日归零：直接写一个旧日期的计数文件
+Storage::writeJson($qdir . '/ip-' . hash('sha256', '6.6.6.6') . '.json', ['day' => '20000101', 'tokens' => 999]);
+eq(0, $quota->tokensTodayIp('6.6.6.6'), '跨日计数归零');
+
+// 跨小时归零：旧 hour_start 的计数不参与限流
+$hourQuota = new Quota($secRoot . '/quota-hour', ['req_hour_ip' => 2]);
+Storage::writeJson($secRoot . '/quota-hour/ip-' . hash('sha256', '11.11.11.11') . '.json', ['hour_start' => time() - 7200, 'hour_count' => 99]);
+ok($hourQuota->consumeRequestIp('11.11.11.11')['ok'] === true, '跨小时计数重置');
+
+// ---------------------------------------------------------------- Validator
+echo "[LlmRequestValidator]\n";
+$validator = new LlmRequestValidator([
+    'messages' => 5,
+    'input_chars' => 2000,
+    'tools' => 3,
+    'message_chars' => 900,
+]);
+
+$tool = fn(string $name) => ['type' => 'function', 'function' => ['name' => $name]];
+$base = [
+    'messages' => [
+        ['role' => 'system', 'content' => '你是六爻解卦 Agent'],
+        ['role' => 'user', 'content' => '今晚几点跑步'],
+    ],
+    'tools' => [$tool('get_facts'), $tool('search_references')],
+];
+ok($validator->validate($base)['ok'] === true, '正常请求通过');
+eq(['get_facts', 'search_references'], $validator->validate($base)['tools'] ?? [], '白名单工具被识别');
+
+ok($validator->validate(['messages' => []])['ok'] === false, '空 messages 被拒');
+ok($validator->validate(['messages' => [['role' => 'hacker', 'content' => 'x']]])['ok'] === false, '非法 role 被拒');
+ok($validator->validate(['messages' => [['role' => 'user', 'content' => str_repeat('x', 1000)]]])['ok'] === false, '单条超长被拒');
+ok($validator->validate(['messages' => array_fill(0, 3, ['role' => 'user', 'content' => str_repeat('x', 700)])])['ok'] === false, '总长度超限被拒');
+ok($validator->validate(['messages' => $base['messages'], 'tools' => [$tool('shell_exec')]])['ok'] === false, '非白名单工具被拒');
+ok($validator->validate(['messages' => $base['messages'], 'tools' => [$tool('get_facts'), $tool('get_facts')]])['ok'] === false, '重复工具被拒');
+ok($validator->validate(['messages' => $base['messages'], 'tools' => [$tool('get_facts'), $tool('audit_draft'), $tool('submit_report'), $tool('ask_user')]])['ok'] === false, '工具超量被拒');
+ok($validator->validate(['messages' => $base['messages'], 'stream' => true])['ok'] === false, 'stream 被拒');
+
+// 白名单必须与前端 AGENT_TOOLS 一致：两侧各维护一份，这里防止漂移
+$toolsTs = __DIR__ . '/../liuyao-frontend/src/agent/tools.ts';
+$frontendTools = [];
+if (is_file($toolsTs)) {
+    preg_match_all("/name:\\s*'([a-z_]+)'/", (string)file_get_contents($toolsTs), $matches);
+    $frontendTools = array_values(array_unique($matches[1]));
+}
+ok($frontendTools !== [], '能读取前端 AGENT_TOOLS');
+$phpTools = LlmRequestValidator::ALLOWED_TOOLS;
+sort($frontendTools);
+sort($phpTools);
+eq($frontendTools, $phpTools, 'PHP 工具白名单与前端 AGENT_TOOLS 一致');
+
+// ---------------------------------------------------------------- Guard
+echo "[RequestGuard]\n";
+$guard = new RequestGuard(
+    new TokenService('guard-secret', 1800),
+    new SessionStore($secRoot . '/guard-sessions', 1800),
+    new Quota($secRoot . '/guard-quota', ['mint_hour_ip' => 5])
+);
+$server = ['REMOTE_ADDR' => '4.4.4.4', 'HTTP_USER_AGENT' => 'UA-G'];
+
+eq('UNAUTHORIZED', $guard->authenticate($server)['error'] ?? '', '无令牌被拒');
+eq('BAD_SIGNATURE', $guard->authenticate($server + ['HTTP_X_LIUYAO_TOKEN' => 'v1.e30.bogus'])['error'] ?? '', '伪造令牌被拒');
+
+$issued1 = $guard->issue($server);
+ok($issued1['ok'] === true, '首次签发成功');
+$issued2 = $guard->issue($server + ['HTTP_X_LIUYAO_TOKEN' => $issued1['token']]);
+ok($issued2['ok'] === true, '持令牌续签成功');
+eq($issued1['sid'], $issued2['sid'], '续签沿用同一 session');
+
+$authed = $guard->authenticate($server + ['HTTP_X_LIUYAO_TOKEN' => $issued2['token']]);
+ok($authed['ok'] === true, '合法令牌认证通过');
+eq($issued1['sid'], $authed['sid'], '认证返回同一 sid');
+
+// Bearer 形式
+$bearer = $guard->authenticate($server + ['HTTP_AUTHORIZATION' => 'Bearer ' . $issued2['token']]);
+ok($bearer['ok'] === true, 'Authorization: Bearer 也可用');
+eq('UNAUTHORIZED', $guard->authenticate($server + ['HTTP_AUTHORIZATION' => 'Token ' . $issued2['token']])['error'] ?? '', '畸形 Bearer 被拒');
+ok($guard->authenticate($server + ['HTTP_X_LIUYAO_TOKEN' => $issued2['token'], 'HTTP_AUTHORIZATION' => 'Bearer garbage'])['ok'] === true, 'X-Liuyao-Token 优先于 Authorization');
+
+// 换 IP 重放
+eq('TOKEN_IP_MISMATCH', $guard->authenticate(['REMOTE_ADDR' => '5.5.5.5', 'HTTP_USER_AGENT' => 'UA-G', 'HTTP_X_LIUYAO_TOKEN' => $issued2['token']])['error'] ?? '', '换 IP 重放被拒');
+
+// 带无效令牌续签：明确 401，不静默新建会话
+$badIssue = $guard->issue($server + ['HTTP_X_LIUYAO_TOKEN' => 'v1.e30.bogus']);
+eq(false, $badIssue['ok'], '无效令牌续签失败');
+eq(401, $badIssue['status'] ?? 0, '无效令牌续签返回 401');
+eq('BAD_SIGNATURE', $badIssue['error'] ?? '', '无效令牌续签错误码明确');
+
+// ---------------------------------------------------------------- Done
+echo "========================================\n";
+echo "  通过: {$pass}\n";
+echo "  失败: {$fail}\n";
+echo "  总测试: " . ($pass + $fail) . "\n";
+echo "========================================\n";
+
+// 清理临时目录
+$cleanup = function (string $dir) use (&$cleanup): void {
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach ((array)glob($dir . '/*') as $item) {
+        if (is_dir($item) && !is_link($item)) {
+            $cleanup($item);
+        } else {
+            @unlink($item);
+        }
+    }
+    @rmdir($dir);
+};
+$cleanup($secRoot);
+
+if ($fail > 0) {
+    echo "  警告: 存在未通过的测试用例。\n";
+    exit(1);
+}
+echo "  所有测试通过。\n";
+exit(0);
