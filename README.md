@@ -230,6 +230,7 @@ php tests/test_cases.php
 php tests/verify_64gua.php
 php tests/verify_classic_cases.php
 php tests/security_core.php
+php tests/security_agent_config.php
 pwsh -File tests/security_llm_e2e.ps1
 pwsh -File tests/security_tools_e2e.ps1
 pwsh -File tests/security_package.ps1

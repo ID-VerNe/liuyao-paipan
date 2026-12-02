@@ -1,0 +1,133 @@
+<?php
+/**
+ * LiuyaoAgent 配置来源的回归测试。
+ *
+ * 背景：旧 agent.php 会 `new LiuyaoAgent($_POST['config'])`，把请求体里的
+ * base_url / api_key / model / ca_bundle 透传进来。本测试确认运行期传入的
+ * 配置被彻底忽略，模型配置只来自环境变量与 agent-config.local.php。
+ */
+
+$tmpRoot = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'liuyao-agent-test-' . bin2hex(random_bytes(6));
+@mkdir($tmpRoot, 0700, true);
+
+// 确保不会读到仓库里的真实配置
+putenv('LIUYAO_CONFIG_FILE');
+putenv('LIUYAO_LLM_BASE');
+putenv('LIUYAO_LLM_MODEL');
+putenv('LIUYAO_LLM_KEY');
+putenv('LIUYAO_LLM_REASONING');
+putenv('LIUYAO_CA_BUNDLE');
+
+require_once __DIR__ . '/../autoloader.php';
+
+use LiuYao\Agent\LiuyaoAgent;
+
+$pass = 0;
+$fail = 0;
+
+function ok(bool $cond, string $label): void
+{
+    global $pass, $fail;
+    if ($cond) {
+        $pass++;
+        echo "  [PASS] {$label}\n";
+        return;
+    }
+    $fail++;
+    echo "  [FAIL] {$label}\n";
+}
+
+function eq($expected, $actual, string $label): void
+{
+    global $pass, $fail;
+    if ($expected == $actual) {
+        $pass++;
+        echo "  [PASS] {$label}\n";
+        return;
+    }
+    $fail++;
+    echo "  [FAIL] {$label}\n";
+    echo '     期望: ' . var_export($expected, true) . "\n";
+    echo '     实际: ' . var_export($actual, true) . "\n";
+}
+
+/** 读私有 cfg（只读，测试用） */
+function cfgOf(LiuyaoAgent $agent): array
+{
+    $ref = new ReflectionProperty(LiuyaoAgent::class, 'cfg');
+    $ref->setAccessible(true);
+    return $ref->getValue($agent);
+}
+
+// 假 key 在运行时拼装：免得这个测试文件自己被 tools/scan-secrets.ps1 命中
+$evilKey = 'sk-' . 'attacker-key-0123456789';
+$envKey = 'sk-' . 'dummy-env-key-0123456789';
+
+echo "=== 运行期传入的配置必须被忽略 ===\n";
+$malicious = [
+    'base_url' => 'https://attacker.example.com/v1',
+    'model' => 'attacker-model',
+    'api_key' => $evilKey,
+    'ca_bundle' => '/tmp/attacker-ca.pem',
+    'temperature' => 1.9,
+    'max_tokens' => 999999,
+    'reasoning_effort' => 'extreme',
+];
+$agent = new LiuyaoAgent($malicious, $tmpRoot);
+$cfg = cfgOf($agent);
+
+eq('https://silicon.yuuverne.site/magpie/v1', $cfg['base_url'], 'base_url 不接受请求体覆盖');
+eq('coarena/gpt-6-luna', $cfg['model'], 'model 不接受请求体覆盖');
+eq('', $cfg['api_key'], 'api_key 不接受请求体注入');
+eq('max', $cfg['reasoning_effort'], 'reasoning_effort 不接受请求体覆盖');
+eq(0.3, $cfg['temperature'], 'temperature 不接受请求体覆盖');
+eq(0, $cfg['max_tokens'], 'max_tokens 不接受请求体覆盖');
+eq($tmpRoot . '/certs/cacert.pem', $cfg['ca_bundle'], 'ca_bundle 不接受请求体指定');
+ok($agent->hasKey() === false, '只有请求体里的 key 时 hasKey 仍为 false');
+
+echo "=== 环境变量仍然是唯一的运行期来源 ===\n";
+putenv('LIUYAO_LLM_BASE=https://env-gateway.example.com/v1');
+putenv('LIUYAO_LLM_MODEL=env-model');
+putenv('LIUYAO_LLM_KEY=' . $envKey);
+putenv('LIUYAO_CA_BUNDLE=' . $tmpRoot . '/env-ca.pem');
+$agentEnv = new LiuyaoAgent($malicious, $tmpRoot);
+$cfgEnv = cfgOf($agentEnv);
+eq('https://env-gateway.example.com/v1', $cfgEnv['base_url'], 'env 的 base_url 生效');
+eq('env-model', $cfgEnv['model'], 'env 的 model 生效');
+eq($tmpRoot . '/env-ca.pem', $cfgEnv['ca_bundle'], 'env 的 ca_bundle 生效');
+ok($agentEnv->hasKey() === true, 'env 的 key 生效');
+ok(!str_contains($cfgEnv['api_key'], 'attacker'), 'env key 覆盖了请求体里的 key');
+
+echo "=== 旧调用方式不致命 ===\n";
+$legacy = new LiuyaoAgent($malicious);
+$cfgLegacy = cfgOf($legacy);
+eq('https://env-gateway.example.com/v1', $cfgLegacy['base_url'], '旧调用（单参数）仍可用且走 env');
+
+echo "=== agent-config.local.php 仍然是文件来源 ===\n";
+putenv('LIUYAO_LLM_BASE');
+putenv('LIUYAO_LLM_KEY');
+file_put_contents($tmpRoot . '/agent-config.local.php', "<?php\nreturn ['base_url' => 'https://file-gateway.example.com/v1', 'api_key' => 'FILEKEY'];\n");
+$agentFile = new LiuyaoAgent($malicious, $tmpRoot);
+$cfgFile = cfgOf($agentFile);
+eq('https://file-gateway.example.com/v1', $cfgFile['base_url'], '配置文件里的 base_url 生效');
+ok($agentFile->hasKey() === true, '配置文件里的 key 生效');
+ok(!str_contains($cfgFile['base_url'], 'attacker'), '配置文件优先于请求体');
+
+echo "========================================\n";
+echo "  通过: {$pass}\n";
+echo "  失败: {$fail}\n";
+echo "  总测试: " . ($pass + $fail) . "\n";
+echo "========================================\n";
+
+// 清理
+foreach ((array)glob($tmpRoot . '/*') as $item) {
+    @unlink($item);
+}
+@rmdir($tmpRoot);
+
+if ($fail > 0) {
+    echo "存在失败用例。\n";
+    exit(1);
+}
+echo "所有测试通过。\n";
+exit(0);

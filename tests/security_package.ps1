@@ -142,6 +142,14 @@ try {
     Check '缺 llm.php 的包被拒' ($r.Code -ne 0)
     Check '拒绝原因指向缺失文件' ($r.Text -match '缺少必需文件')
 
+    Write-Output '=== 包里混进旧入口 agent.php ==='
+    $pkgAgent = Join-Path $tmp 'pkg-agent'
+    NewPackage $pkgAgent
+    Set-Content -LiteralPath (Join-Path $pkgAgent 'agent.php') -Value '<?php // legacy' -NoNewline
+    $r = RunVerify $pkgAgent
+    Check '带 agent.php 的包被拒' ($r.Code -ne 0)
+    Check '拒绝原因指向旧入口' ($r.Text -match '不应打包的旧入口')
+
     Write-Output '=== 仓库自检：被跟踪文件里没有疑似真 key ==='
     Push-Location $Root
     try {
