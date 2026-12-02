@@ -213,13 +213,26 @@ pwsh -File deploy/build.ps1
 
 产物是 `deploy/public_html/` 与 `deploy/liuyao-agent-public_html.zip`。上传、Key 放置、`.htaccess`、WAF 与冒烟测试详见 [`deploy/DEPLOY.md`](deploy/DEPLOY.md)。
 
+打包**不包含任何密钥**：包内只有 `agent-config.example.php`。上传后把 key 配到站点根目录之外（`LIUYAO_CONFIG_FILE` 或根目录上一级），`build.ps1` 结束前会跑 `tools/verify-package.ps1`，包里有配置文件或疑似密钥就直接失败。
+
+提交前/发布前的密钥自检：
+
+```powershell
+pwsh -File tools/scan-secrets.ps1                 # 扫仓库里被 git 跟踪的文件
+pwsh -File tools/scan-secrets.ps1 -Path deploy/public_html
+pwsh -File tests/security_package.ps1             # 部署包与扫描器的自动化测试
+```
 
 ## 测试
 
-```bash
+```powershell
 php tests/test_cases.php
 php tests/verify_64gua.php
 php tests/verify_classic_cases.php
+php tests/security_core.php
+pwsh -File tests/security_llm_e2e.ps1
+pwsh -File tests/security_tools_e2e.ps1
+pwsh -File tests/security_package.ps1
 ```
 
 ## License
