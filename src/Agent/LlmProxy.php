@@ -9,6 +9,11 @@ namespace LiuYao\Agent;
  */
 class LlmProxy
 {
+    /** 客户端不能指定输出上限：服务端默认 4096，最多 8192 */
+    private const DEFAULT_MAX_TOKENS = 4096;
+    private const HARD_MAX_TOKENS = 8192;
+    private const TIMEOUT_SECONDS = 240;
+
     private string $root;
     private array $cfg;
 
@@ -93,7 +98,7 @@ class LlmProxy
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
             CURLOPT_HTTPHEADER => $this->headers(false),
-            CURLOPT_TIMEOUT => 600,
+            CURLOPT_TIMEOUT => self::TIMEOUT_SECONDS,
             CURLOPT_CONNECTTIMEOUT => 20,
             CURLOPT_RETURNTRANSFER => true,
         ];
@@ -126,7 +131,7 @@ class LlmProxy
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
             CURLOPT_HTTPHEADER => $this->headers(true),
-            CURLOPT_TIMEOUT => 600,
+            CURLOPT_TIMEOUT => self::TIMEOUT_SECONDS,
             CURLOPT_CONNECTTIMEOUT => 20,
             CURLOPT_RETURNTRANSFER => false,
             CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use ($onChunk, &$buf) {
@@ -164,7 +169,10 @@ class LlmProxy
             $payload['tool_choice'] = $body['tool_choice'] ?? 'auto';
             $payload['parallel_tool_calls'] = false;
         }
-        if ($this->cfg['max_tokens'] > 0) $payload['max_tokens'] = $this->cfg['max_tokens'];
+        // 客户端传的 max_tokens/model/temperature 一律忽略，只用服务端配置
+        $maxTokens = (int)$this->cfg['max_tokens'];
+        if ($maxTokens <= 0) $maxTokens = self::DEFAULT_MAX_TOKENS;
+        $payload['max_tokens'] = min($maxTokens, self::HARD_MAX_TOKENS);
         if ($this->cfg['reasoning_effort'] !== '') {
             $payload['reasoning'] = ['effort' => $this->cfg['reasoning_effort']];
         }

@@ -29,7 +29,7 @@ class Quota
             'tokens_global_day' => (int)(getenv('LIUYAO_MAX_TOKENS_GLOBAL_DAY') ?: 1500000),
             'input_chars' => (int)(getenv('LIUYAO_MAX_INPUT_CHARS') ?: 120000),
             'messages' => (int)(getenv('LIUYAO_MAX_MESSAGES') ?: 50),
-            'tools' => (int)(getenv('LIUYAO_MAX_TOOLS') ?: 12),
+            'tools' => (int)(getenv('LIUYAO_MAX_TOOLS') ?: 16),
             'output_tokens' => (int)(getenv('LIUYAO_MAX_OUTPUT_TOKENS') ?: 4096),
             'mint_hour_ip' => (int)(getenv('LIUYAO_MAX_MINT_PER_HOUR_IP') ?: 30),
         ];

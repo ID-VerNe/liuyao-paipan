@@ -174,9 +174,11 @@ return [
     'model' => 'coarena/gpt-6-luna',
     'api_key' => 'sk-...',       // 只放服务端
     'reasoning_effort' => 'max',
-    'max_tokens' => 0,           // 0 = 不限制输出
+    'max_tokens' => 0,           // 0 = 用默认上限 4096；服务端硬上限 8192
 ];
 ```
+
+`/llm.php` 的 `max_tokens`、`model`、`temperature` 由服务端决定，客户端传值会被忽略；接口只支持非流式（`stream:true` 返回 400）。`POST /llm.php` 与 `/tools.php` 需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。
 
 环境变量：`LIUYAO_LLM_BASE`、`LIUYAO_LLM_MODEL`、`LIUYAO_LLM_KEY`、`LIUYAO_LLM_REASONING`、`LIUYAO_CONFIG_FILE`、`LIUYAO_CA_BUNDLE`。
 

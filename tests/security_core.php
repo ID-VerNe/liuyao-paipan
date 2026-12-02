@@ -284,6 +284,19 @@ ok($validator->validate(['messages' => $base['messages'], 'tools' => [$tool('get
 ok($validator->validate(['messages' => $base['messages'], 'tools' => [$tool('get_facts'), $tool('audit_draft'), $tool('submit_report'), $tool('ask_user')]])['ok'] === false, '工具超量被拒');
 ok($validator->validate(['messages' => $base['messages'], 'stream' => true])['ok'] === false, 'stream 被拒');
 
+// 白名单必须与前端 AGENT_TOOLS 一致：两侧各维护一份，这里防止漂移
+$toolsTs = __DIR__ . '/../liuyao-frontend/src/agent/tools.ts';
+$frontendTools = [];
+if (is_file($toolsTs)) {
+    preg_match_all("/name:\\s*'([a-z_]+)'/", (string)file_get_contents($toolsTs), $matches);
+    $frontendTools = array_values(array_unique($matches[1]));
+}
+ok($frontendTools !== [], '能读取前端 AGENT_TOOLS');
+$phpTools = LlmRequestValidator::ALLOWED_TOOLS;
+sort($frontendTools);
+sort($phpTools);
+eq($frontendTools, $phpTools, 'PHP 工具白名单与前端 AGENT_TOOLS 一致');
+
 // ---------------------------------------------------------------- Guard
 echo "[RequestGuard]\n";
 $guard = new RequestGuard(

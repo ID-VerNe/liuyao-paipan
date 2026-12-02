@@ -11,9 +11,11 @@ namespace LiuYao\Security;
  */
 class LlmRequestValidator
 {
-    /** 与 liuyao-frontend/src/agent/tools.ts 的 AGENT_TOOLS 保持一致 */
+    /** 与 liuyao-frontend/src/agent/tools.ts 的 AGENT_TOOLS 保持一致（测试会断言两边一致） */
     public const ALLOWED_TOOLS = [
         'classify_question',
+        'get_current_time',
+        'resolve_date',
         'cast_chart',
         'inspect_chart',
         'resolve_yongshen',
@@ -41,7 +43,7 @@ class LlmRequestValidator
     {
         $maxMessages = (int)($this->limits['messages'] ?? 50);
         $maxChars = (int)($this->limits['input_chars'] ?? 120000);
-        $maxTools = (int)($this->limits['tools'] ?? 12);
+        $maxTools = (int)($this->limits['tools'] ?? 16);
         $maxMessageChars = (int)($this->limits['message_chars'] ?? 40000);
 
         if (!empty($body['stream'])) {
