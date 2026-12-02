@@ -110,6 +110,9 @@ export default function InterpretPanel({
   const running = status === 'running';
   const hasResult = markdown.length > 0;
   const toolCalls = trace.filter((t) => t.type === 'tool_call').length;
+  const progressText = toolCalls > 0
+    ? `正在解卦 · 已调用 ${toolCalls} 次工具`
+    : '正在解卦 · 正在准备工具…';
   const headings = hasResult ? extractHeadings(markdown).filter((heading) => heading.level === 2) : [];
 
   const handleStart = useCallback(() => {
@@ -369,7 +372,7 @@ export default function InterpretPanel({
         {running && !hasResult && (
           <div className="py-4 text-center text-sm text-text-muted">
             <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" aria-hidden="true" />
-            正在解卦 · 已调用 {toolCalls} 次工具
+            {progressText}
           </div>
         )}
 
@@ -396,7 +399,7 @@ export default function InterpretPanel({
             )}
             {running && (
               <p className="mb-2 text-center text-xs text-text-muted">
-                正在解卦 · 已调用 {toolCalls} 次工具
+                {progressText}
               </p>
             )}
             <div className="mx-auto max-w-[42em]">

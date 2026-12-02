@@ -32,7 +32,7 @@ function valueLabel(value: number): string {
 }
 
 export default function HomePage({ result: propResult }: HomePageProps) {
-  const { result: apiResult, loading, error, performDivination, restore, reset, coins } = useDivination();
+  const { result: apiResult, loading, error, revision, performDivination, restore, reset, coins } = useDivination();
   const { entries: historyEntries, add: addHistory, remove: removeHistory, clear: clearHistory } = useHistory();
   const [copied, setCopied] = useState(false);
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -49,11 +49,12 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   // Fallback to mock data if the API fails and the user chooses to view an example.
   const effectiveResult = useFallback ? propResult ?? mockResult : apiResult;
 
-  // A new chart invalidates the previous interpretation.
+  // A new chart invalidates the previous interpretation. Depend on the result
+  // object (not only its second-level time) so same-second recasts also reset.
   useEffect(() => {
     setInterpretMarkdown('');
     setInterpretStatus('idle');
-  }, [effectiveResult?.time]);
+  }, [effectiveResult]);
 
   // 起卦成功后自动留一份本地历史；示例盘与无问题盘不写入。
   useEffect(() => {
@@ -443,7 +444,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             ) : (
               <div id="ai" className="scroll-mt-24">
                 <InterpretPanel
-                  key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}-${restoreVersion}`}
+                  key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}-${restoreVersion}-${revision}`}
                   chart={effectiveResult}
                   question={lockedQuestion}
                   onEditQuestion={handleEditQuestion}

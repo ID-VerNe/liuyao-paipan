@@ -7,6 +7,7 @@ export interface HexagramCardProps {
 }
 
 export default function HexagramCard({ data }: HexagramCardProps) {
+  const extra = data.extra?.trim();
   return (
     <div className="space-y-4 rounded-card border border-border bg-card p-6 text-center sm:p-8">
       <Badge text={data.type} variant={data.type === '本卦' ? 'bengua' : 'biangua'} />
@@ -14,7 +15,7 @@ export default function HexagramCard({ data }: HexagramCardProps) {
       <HexagramSymbol upper={data.upperSymbol} lower={data.lowerSymbol} />
       <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm font-semibold text-text">
         <span>{data.gongwei}</span>
-        {data.extra && data.extra.trim() !== data.name.trim() && <span>{data.extra}</span>}
+        {extra && extra !== data.name.trim() && <span>{extra}</span>}
         <span>五行：{data.wuxing}</span>
       </div>
     </div>
