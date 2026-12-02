@@ -12,7 +12,7 @@ export function parseJsonLoose<T = unknown>(text: string): T {
     // fall through
   }
 
-  const start = raw.search(/[\[{]/);
+  const start = raw.search(/(?:\[|\{)/);
   if (start < 0) throw new Error('响应中没有 JSON');
 
   let depth = 0;

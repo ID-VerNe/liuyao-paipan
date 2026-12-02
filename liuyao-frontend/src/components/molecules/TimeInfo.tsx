@@ -13,12 +13,14 @@ export default function TimeInfo({ data }: TimeInfoProps) {
   ];
 
   return (
-    <section className="bg-card rounded-xl p-8 border border-border shadow-sm relative overflow-hidden">
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+    <section className="bg-card rounded-card p-5 sm:p-6 border border-border shadow-card relative overflow-hidden">
+      <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 sm:gap-6 lg:grid-cols-[minmax(220px,1.25fr)_minmax(160px,1fr)_minmax(120px,0.8fr)_minmax(160px,1fr)]">
         {items.map((item) => (
-          <div key={item.label} className="space-y-1">
-            <span className="text-xs text-primary font-bold">{item.label}</span>
-            <p className={`text-lg font-bold ${item.highlight ? 'text-primary' : ''}`}>{item.value}</p>
+          <div key={item.label} className="min-w-0 space-y-1">
+            <span className="block text-[11px] sm:text-xs text-primary font-semibold">{item.label}</span>
+            <p className={`break-words text-sm sm:text-base font-semibold leading-6 ${item.highlight ? 'text-primary' : ''}`}>
+              {item.value}
+            </p>
           </div>
         ))}
       </div>

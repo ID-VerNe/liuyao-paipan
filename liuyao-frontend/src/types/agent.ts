@@ -38,7 +38,7 @@ export interface KbSnippet {
   readonly terms?: readonly string[];
 }
 
-export type InterpretStatus = 'idle' | 'running' | 'done' | 'paused' | 'error';
+export type InterpretStatus = 'idle' | 'running' | 'done' | 'paused' | 'error' | 'aborted';
 
 /* ---------- Pi-style AgentLoop types ---------- */
 
