@@ -120,27 +120,30 @@ LLM 决定下一步
 
 | 工具 | 作用 |
 |---|---|
-| `classify_question` | 问题分类、时间范围、自占/代占 |
+| `classify_question` | 参考分类、时间范围、自占/代占；最终类别由 Agent 判断 |
+| `get_current_time` | 查询服务器当前时间、起卦时间与流日干支 |
+| `resolve_date` | 把“明天/12月3日/2026-12-03/下周三”等换算为公历日期与流日干支 |
 | `cast_chart` / `inspect_chart` | 起卦 / 查看六爻、世应、纳甲、变卦 |
 | `resolve_yongshen` | 按类别取用神，返回主用神与候选 |
-| `get_facts` | 旺衰、动变、特殊结构、应期，可按 section 拉取；`yingqi` 可带 `hours` |
+| `get_facts` | 旺衰、动变、特殊结构、指定日期/应期，可按 section 拉取；`yingqi` 可带 `hours` |
 | `lookup_rule` | 从 `SKILL.md` / `ruleset.md` / `yongshen.md` 按 topic 取规则段 |
 | `search_references` | BM25 检索参考书，最多 3 条，返回 `[S#]` |
 | `read_reference` | 展开某条片段上下文 |
 | `audit_draft` | 确定性复核结构、引用、日期、用神、动爻、绝对化措辞 |
 | `submit_report` | 最终硬校验并提交 Markdown |
 
-前端本地工具还有 `save_draft`（写稿）与 `ask_user`（信息不足时暂停）。
+前端本地工具还有 `save_draft`（写稿）与 `ask_user`（信息不足时暂停）。事项类别不再由页面按钮预选：Agent 读取问题后自行判断，把 `category` 传给 `resolve_yongshen` / `get_facts`；页面只保留可选的求测人性别。
 
 ### 目录
 
 | 路径 | 作用 |
 |------|------|
 | `liuyao-frontend/src/agent/loop.ts` | Pi-style 单循环：LLM → tool_calls → observation → 下一轮 |
-| `liuyao-frontend/src/agent/tools.ts` | 12 个 OpenAI function schema、工具分发、`[S#]` 分配、检索 gate |
+| `liuyao-frontend/src/agent/tools.ts` | OpenAI function schema、工具分发、`[S#]` 分配、检索 gate |
 | `liuyao-frontend/src/hooks/useAgent.ts` | Agent 状态、trace、audit、暂停/中止 |
 | `liuyao-frontend/src/components/organisms/InterpretPanel.tsx` | 真实 tool trace / audit UI |
 | `src/Agent/ToolService.php` | 无状态 ToolCore：分类、排盘、用神、事实、规则、检索、audit |
+| `src/Agent/DateResolver.php` | 相对/绝对日期与流日干支的统一换算 |
 | `src/Agent/ChartTool.php` | 排盘序列化，`api.php` 与 `tools.php` 共用 |
 | `src/Agent/ChartFacts.php` | 事实层：只算事实，不写结论 |
 | `src/Agent/RuleBook.php` | 规则按 topic 加载 |
