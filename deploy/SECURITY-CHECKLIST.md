@@ -26,6 +26,7 @@ php tests/security_agent_config.php
 pwsh -File tests/security_llm_e2e.ps1
 pwsh -File tests/security_tools_e2e.ps1
 pwsh -File tests/security_headers_e2e.ps1
+pwsh -File tests/security_scan.ps1        # 扫描器的“应命中 / 不应误报”双向测试
 pwsh -File tools/scan-secrets.ps1         # 被 git 跟踪的文件里有没有疑似真 key
 pwsh -File deploy/build.ps1               # 组装 deploy/public_html + zip
 ```
@@ -103,7 +104,8 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
 
 ## D. 已知残余风险（写清楚，别假装没有）
 
-1. **启发式扫描不是 DLP**：`scan-secrets.ps1` 靠模式匹配（`sk-` 前缀、`Bearer`、私钥块、JSON/`.env` 键值），特殊排版或短 key 仍可能漏。它的定位是“拦住常见事故”，不是“证明没有 key”。
+1. **启发式扫描不是 DLP（已加强，但仍不是证明）**：`scan-secrets.ps1` 现在覆盖 `sk-` 前缀、AWS key、私钥块（含 PGP/OpenSSH）、`api_key` 赋值、JSON 密钥字段、`.env` 风格赋值、通用 `secret/token/password/credential` 赋值、`Bearer` token，另有“高熵字符串 / Base64 块”两条兜底（带香农熵 ≥3.5 / ≥4.0 与字符类别 ≥3 的门槛，避免把长 URL 和全小写 hash 误报）。`tests/security_scan.ps1` 用临时样本双向验证“该报的报、不该报的不报”。
+   **它仍然不能证明“没有密钥”**：字段名不敏感且编码过的短串、分段拼接、二进制文件都可能漏。定位是“降低常见事故”，真正的边界是**不把 key 放进仓库/部署包**（A 段）与**网关侧限制**（C 段）。
 2. **预算 check-then-act 有小竞态**：并发请求可能同时通过预检。要绝对精确得靠网关侧硬预算（C 段）。
 3. **工具内部异常对模型不可自纠正**：`TOOL_FAILED` 是通用文案，模型看不到“缺排盘 / 知识库没建”的区别。这是有意的取舍（异常文案可能带路径）；如需恢复，应加一个显式的“可公开异常”类型，而不是把原文放回信封。
 4. **`liuyao-frontend/src/hooks/useInterpret.ts` 是残留死代码**：它仍在调已废弃的 `/agent.php?action=plan`，当前没有任何模块 import 它。留着会让后来的人以为这条链路还在用；计划在后续清理，清理前**不要**因此把 `agent.php` 传上线。
