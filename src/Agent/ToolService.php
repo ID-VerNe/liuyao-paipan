@@ -195,8 +195,14 @@ class ToolService
     private function castChart(array $args): array
     {
         $coins = $args['coins'] ?? null;
-        if (is_array($coins) && count($coins) === 6) {
-            $chart = ChartTool::cast(array_map('intval', $coins));
+        if ($coins === null || $coins === '' || $coins === 'random'
+            || (is_array($coins) && $coins === [])) {
+            // 没给爻值：复用当前盘或随机
+        } elseif (!is_array($coins)) {
+            throw PublicToolException::invalidCoins('tool coins is not an array');
+        } else {
+            // 给了爻值就必须校验，不能静默改成随机（否则调用方传错值会拿到一个看似正常的盘）
+            $chart = ChartTool::cast($coins);
             $this->chart = $chart;
             return $this->envelope('已按指定爻值起卦：' . ($chart['bengua']['name'] ?? ''), [
                 'chart' => $chart,

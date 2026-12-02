@@ -169,6 +169,26 @@ try {
     Check 'PUT -> 405' ($r.Code -eq 405)
     Check '方法错误码 METHOD_NOT_ALLOWED' ([string]$r.Json.error -eq 'METHOD_NOT_ALLOWED')
 
+    Write-Output '=== 工具参数非法 -> 400；语义失败仍是 200 信封 ==='
+    $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'cast_chart'; args = @{ coins = @(1, 2, 3, 4, 5, 6) } }
+    Check '非法爻值 -> 400' ($r.Code -eq 400)
+    Check '非法爻值错误码 INVALID_COINS' ([string]$r.Json.error -eq 'INVALID_COINS')
+    Check '非法爻值带 suggested' (@($r.Json.suggested) -contains 'cast_chart')
+    Check '非法爻值不带内部文案' (-not ($r.Raw -match 'Exception|src\\|爻值只能是'))
+
+    $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'cast_chart'; args = @{ coins = @(7, 8, 9) } }
+    Check '爻值个数不对 -> 400' ($r.Code -eq 400)
+    Check '爻值个数不对错误码 INVALID_COINS' ([string]$r.Json.error -eq 'INVALID_COINS')
+
+    $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'cast_chart'; args = @{ coins = @(7, 8, 9, 6, 7, 8) } }
+    Check '合法爻值 -> 200' ($r.Code -eq 200 -and $r.Json.ok -eq $true)
+
+    # 没有 case 就没有排盘：这是“语义失败”，模型要据此先 cast_chart，所以仍回 200 信封
+    $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'inspect_chart'; args = @{} }
+    Check '缺排盘仍是 200 信封' ($r.Code -eq 200)
+    Check '缺排盘错误码 NO_CHART' ([string]$r.Json.error -eq 'NO_CHART')
+    Check '缺排盘带 suggested' (@($r.Json.suggested) -contains 'cast_chart')
+
     Write-Output '=== 未认证不加载知识库（server E：站点里没有 kb/）==='
     StartApp 18105 $siteNoKb @{}
     $baseE = 'http://127.0.0.1:18105'

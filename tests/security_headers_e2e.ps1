@@ -124,12 +124,30 @@ try {
     Check 'tools 未认证 401' ($h2.Code -eq 401)
     Check '/tools.php 无 X-Powered-By' (-not (HasPoweredBy $h2.Resp))
 
-    Write-Output '=== /api.php 异常不泄漏内部文案 ==='
+    Write-Output '=== /api.php 输入校验失败 -> 400，服务端异常才 500 ==='
     $bad = Call 'POST' '/api.php' '' @{ coins = @(99, 99, 99, 99, 99, 99) }
-    Check '非法爻值 -> 500' ($bad.Code -eq 500)
-    Check '错误码 SERVER_ERROR' ([string]$bad.Json.error -eq 'SERVER_ERROR')
+    Check '非法爻值 -> 400' ($bad.Code -eq 400)
+    Check '错误码 INVALID_COINS' ([string]$bad.Json.error -eq 'INVALID_COINS')
+    Check '带 suggested' (@($bad.Json.suggested) -contains 'cast_chart')
     Check '不泄漏异常原文' (-not ($bad.Raw -match '爻值只能是'))
     Check '不泄漏类名/路径' (-not ($bad.Raw -match 'InvalidArgument|Exception|src\\'))
+
+    $short = Call 'POST' '/api.php' '' @{ coins = @(7, 8, 9, 6, 7) }
+    Check '爻值个数不对 -> 400' ($short.Code -eq 400)
+    Check '爻值个数不对错误码 INVALID_COINS' ([string]$short.Json.error -eq 'INVALID_COINS')
+
+    $notArray = Call 'POST' '/api.php' '' @{ coins = 7 }
+    Check 'coins 不是数组 -> 400' ($notArray.Code -eq 400)
+    Check 'coins 不是数组错误码 INVALID_COINS' ([string]$notArray.Json.error -eq 'INVALID_COINS')
+
+    # 前端固定发 { coins: 'random' }，必须仍然随机起卦，不能被当成非法输入
+    $random = Call 'POST' '/api.php' '' @{ coins = 'random' }
+    Check 'coins=random 仍是 200 随机起卦' ($random.Code -eq 200)
+    Check 'coins=random 返回排盘结果' ($null -ne $random.Json.bengua)
+
+    $valid = Call 'POST' '/api.php' '' @{ coins = @(7, 8, 9, 6, 7, 8) }
+    Check '合法爻值 -> 200' ($valid.Code -eq 200)
+    Check '合法爻值返回排盘结果' ($null -ne $valid.Json.bengua)
 
     Write-Output '=== /tools.php 工具异常：可公开码 + 通用兜底 ==='
     # 该实例的 root 没有构建知识库索引，read_reference 会抛异常 -> 信封必须只给通用文案
