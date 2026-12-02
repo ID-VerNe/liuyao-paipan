@@ -14,12 +14,28 @@ interface ChatToolCall {
   function: { name: string; arguments: string };
 }
 
-interface ChatMessage {
+export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null;
   tool_calls?: ChatToolCall[];
   tool_call_id?: string;
   name?: string;
+}
+
+export interface AgentRunState {
+  readonly req: AgentRunRequest;
+  readonly messages: ChatMessage[];
+  readonly agentCase: AgentCase;
+  readonly toolCalls: number;
+}
+
+/** 把用户对暂停追问的答复写回原 case，再由 runAgent(resume) 继续。 */
+export function addUserAnswer(state: AgentRunState, answer: string, category?: string): void {
+  const text = answer.trim();
+  if (!text) return;
+  state.messages.push({ role: 'user', content: `用户补充：${text}` });
+  state.agentCase.question = `${state.agentCase.question}\n补充：${text}`.trim();
+  if (category?.trim()) state.agentCase.category = category.trim();
 }
 
 export interface AgentRunRequest {
@@ -41,6 +57,7 @@ export interface AgentRunResult {
   markdown?: string;
   question?: string;
   error?: string;
+  state?: AgentRunState;
 }
 
 const MAX_STEPS = 24;
@@ -165,20 +182,21 @@ export async function runAgent(
   req: AgentRunRequest,
   callbacks: AgentRunCallbacks,
   signal?: AbortSignal,
+  resume?: AgentRunState,
 ): Promise<AgentRunResult> {
-  const agentCase = newCase(req);
-  const messages: ChatMessage[] = [
+  const agentCase = resume?.agentCase ?? newCase(req);
+  const messages: ChatMessage[] = resume?.messages ?? [
     { role: 'system', content: SYSTEM_PROMPT },
     {
       role: 'user',
       content: `所问何事：${req.question}\n事项类别：由你根据问题判断，不要要求用户先选分类。\n求测人性别：${agentCase.gender}\n\n页面已经完成排盘，chart 已放在 case 中。请先判断类别，再按需调用工具；不要一次把全部上下文拉满。`,
     },
   ];
-  let toolCalls = 0;
+  let toolCalls = resume?.toolCalls ?? 0;
 
   callbacks.onMeta?.({
-    bengua: req.chart.bengua.name,
-    biangua: req.chart.biangua.name,
+    bengua: agentCase.chart.bengua.name,
+    biangua: agentCase.chart.biangua.name,
     category: agentCase.category,
     chartId: '',
   });
@@ -223,7 +241,8 @@ export async function runAgent(
       continue;
     }
 
-    for (const call of calls) {
+    for (let callIndex = 0; callIndex < calls.length; callIndex++) {
+      const call = calls[callIndex];
       if (signal?.aborted) return { status: 'aborted' };
       toolCalls++;
       if (toolCalls > MAX_TOOL_CALLS) {
@@ -251,9 +270,30 @@ export async function runAgent(
       });
       callbacks.onCase(agentCase);
 
+      messages.push({
+        role: 'tool',
+        tool_call_id: call.id,
+        name,
+        content: JSON.stringify(result),
+      });
+
       if (result.ok && result.data && (result.data as Record<string, unknown>).pause) {
         const question = String((result.data as Record<string, unknown>).question ?? '请补充信息');
-        return { status: 'paused', question };
+        // 同一个 assistant 消息里可能还有未执行的 tool_calls；补上占位结果，
+        // 否则暂停后恢复会话时，上游会看到缺失 tool_result 的非法消息序列。
+        for (const pending of calls.slice(callIndex + 1)) {
+          messages.push({
+            role: 'tool',
+            tool_call_id: pending.id,
+            name: pending.function.name,
+            content: JSON.stringify({ ok: false, error: 'PAUSED', message: '等待用户补充信息后再继续' }),
+          });
+        }
+        return {
+          status: 'paused',
+          question,
+          state: { req, messages, agentCase, toolCalls },
+        };
       }
 
       if (name === 'audit_draft') {
@@ -266,13 +306,6 @@ export async function runAgent(
           ok: Boolean(audit?.ok),
         });
       }
-
-      messages.push({
-        role: 'tool',
-        tool_call_id: call.id,
-        name,
-        content: JSON.stringify(result),
-      });
 
       if (name === 'submit_report') {
         if (agentCase.final) {

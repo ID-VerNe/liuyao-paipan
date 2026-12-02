@@ -9,28 +9,31 @@ import HexagramCard from '../molecules/HexagramCard';
 import YaoTable from '../molecules/YaoTable';
 import FeatureCard from '../molecules/FeatureCard';
 import InterpretPanel from './InterpretPanel';
+import DivinationSetup from './DivinationSetup';
 import Icon from '../atoms/Icon';
 
 export interface HomePageProps {
   readonly result?: DivinationResult;
 }
 
+function valueLabel(value: number): string {
+  if (value === 6) return '老阴·动';
+  if (value === 7) return '少阳';
+  if (value === 8) return '少阴';
+  return '老阳·动';
+}
+
 export default function HomePage({ result: propResult }: HomePageProps) {
-  const { result: apiResult, loading, error, performDivination } = useDivination();
+  const { result: apiResult, loading, error, performDivination, reset, coins } = useDivination();
   const [copied, setCopied] = useState(false);
   const [useFallback, setUseFallback] = useState(false);
   const [question, setQuestion] = useState('');
+  const [lockedQuestion, setLockedQuestion] = useState('');
   const [interpretMarkdown, setInterpretMarkdown] = useState('');
   const [interpretStatus, setInterpretStatus] = useState<InterpretStatus>('idle');
 
   // Fallback to mock data if the API fails and the user chooses to view an example.
   const effectiveResult = useFallback ? propResult ?? mockResult : apiResult;
-
-  // Auto-generate on mount, unless a result was supplied for preview.
-  useEffect(() => {
-    if (propResult) return;
-    performDivination();
-  }, [performDivination, propResult]);
 
   // A new chart invalidates the previous interpretation.
   useEffect(() => {
@@ -53,6 +56,12 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     lines.push(`## 变卦: ${effectiveResult.biangua.name} (${effectiveResult.biangua.upperSymbol}${effectiveResult.biangua.lowerSymbol})`);
     lines.push(`${effectiveResult.biangua.gongwei} (${effectiveResult.biangua.wuxing})`);
     lines.push('');
+    if (coins && coins.length === 6) {
+      lines.push('## 起卦记录');
+      lines.push('');
+      lines.push(coins.map((value, index) => `${['初爻', '二爻', '三爻', '四爻', '五爻', '六爻'][index]} ${valueLabel(value)}`).join('；'));
+      lines.push('');
+    }
     lines.push('## 六爻详情');
     lines.push('| 爻位 | 世应 | 动静 | 爻象 | 六神 | 地支 | 五行 | 六亲 | 自坐长生 | 伏神 |');
     lines.push('|------|------|------|------|------|------|------|------|----------|------|');
@@ -80,7 +89,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
       lines.push('');
       lines.push('# 问题');
       lines.push('');
-      lines.push(question.trim() || '（未填写）');
+      lines.push(lockedQuestion.trim() || question.trim() || '（未填写）');
       lines.push('');
       lines.push('# 解卦');
       lines.push('');
@@ -95,12 +104,33 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     }).catch(() => {
       setCopied(false);
     });
-  }, [effectiveResult, question, interpretMarkdown, interpretStatus, useFallback]);
+  }, [effectiveResult, lockedQuestion, question, coins, interpretMarkdown, interpretStatus, useFallback]);
+
+  const handleCast = useCallback((nextCoins?: readonly number[]) => {
+    const q = question.trim();
+    if (!q) return;
+    setLockedQuestion(q);
+    setUseFallback(false);
+    setCopied(false);
+    setInterpretMarkdown('');
+    setInterpretStatus('idle');
+    performDivination(nextCoins);
+  }, [performDivination, question]);
+
+  const handleEditQuestion = useCallback(() => {
+    setUseFallback(false);
+    setLockedQuestion('');
+    setCopied(false);
+    setInterpretMarkdown('');
+    setInterpretStatus('idle');
+    reset();
+  }, [reset]);
 
   const handleRetry = useCallback(() => {
     setUseFallback(false);
+    if (!effectiveResult && question.trim()) setLockedQuestion(question.trim());
     performDivination();
-  }, [performDivination]);
+  }, [effectiveResult, performDivination, question]);
 
   const handleUseFallback = useCallback(() => {
     setUseFallback(true);
@@ -184,9 +214,25 @@ export default function HomePage({ result: propResult }: HomePageProps) {
                 >
                   使用示例数据
                 </button>
+                <button
+                  type="button"
+                  onClick={handleEditQuestion}
+                  className="min-h-11 cursor-pointer rounded-full border border-border px-5 py-2.5 text-sm font-semibold text-text-secondary transition-colors hover:bg-card"
+                >
+                  修改问题
+                </button>
               </div>
             </div>
           </div>
+        )}
+
+        {!effectiveResult && !loading && !error && !useFallback && (
+          <DivinationSetup
+            question={question}
+            onQuestionChange={setQuestion}
+            onCast={handleCast}
+            loading={loading}
+          />
         )}
 
         {error && effectiveResult && !useFallback && (
@@ -211,6 +257,37 @@ export default function HomePage({ result: propResult }: HomePageProps) {
 
         {effectiveResult && (
           <>
+            {!useFallback && (
+              <section className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-border bg-card px-4 py-3 shadow-card sm:px-5">
+                <div className="min-w-0">
+                  <p className="font-label text-[11px] tracking-[0.16em] text-text-muted">所问何事</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-text">
+                    {lockedQuestion.trim() || question.trim() || '（未填写）'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleEditQuestion}
+                  className="min-h-11 shrink-0 rounded-full px-3 py-2 text-xs font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  修改问题
+                </button>
+              </section>
+            )}
+
+            {!useFallback && coins && coins.length === 6 && (
+              <section className="rounded-card border border-border/70 bg-background/40 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-label text-[11px] tracking-[0.16em] text-gold-text">起卦记录</span>
+                  {coins.map((value, index) => (
+                    <span key={index} className="rounded-full border border-border bg-card px-2 py-1 text-[11px] text-text-secondary">
+                      {['初', '二', '三', '四', '五', '上'][index]} · {valueLabel(value)}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <TimeInfo data={effectiveResult} />
 
             <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2 md:gap-6">
@@ -239,8 +316,8 @@ export default function HomePage({ result: propResult }: HomePageProps) {
               <InterpretPanel
                 key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}`}
                 chart={effectiveResult}
-                question={question}
-                onQuestionChange={setQuestion}
+                question={lockedQuestion}
+                onEditQuestion={handleEditQuestion}
                 onMarkdownChange={setInterpretMarkdown}
                 onStatusChange={setInterpretStatus}
               />
