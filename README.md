@@ -243,6 +243,7 @@ pwsh -File tests/security_llm_e2e.ps1
 pwsh -File tests/security_tools_e2e.ps1
 pwsh -File tests/security_package.ps1
 pwsh -File tests/security_headers_e2e.ps1
+pwsh -File tests/security_scan.ps1
 ```
 
 ## License
