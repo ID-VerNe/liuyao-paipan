@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { DivinationResult } from '../../types';
 import type { AgentTraceItem, InterpretStatus } from '../../types/agent';
 import { useAgent } from '../../hooks/useAgent';
@@ -75,7 +75,7 @@ function TraceRow({ item }: { readonly item: AgentTraceItem }) {
 export interface InterpretPanelProps {
   readonly chart: DivinationResult;
   readonly question: string;
-  readonly onQuestionChange: (value: string) => void;
+  readonly onEditQuestion?: () => void;
   readonly onMarkdownChange?: (markdown: string) => void;
   readonly onStatusChange?: (status: InterpretStatus) => void;
 }
@@ -83,7 +83,7 @@ export interface InterpretPanelProps {
 export default function InterpretPanel({
   chart,
   question,
-  onQuestionChange,
+  onEditQuestion,
   onMarkdownChange,
   onStatusChange,
 }: InterpretPanelProps) {
@@ -91,8 +91,12 @@ export default function InterpretPanel({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [showTrace, setShowTrace] = useState(false);
-  const { meta, trace, snippets, markdown, status, audit, pendingQuestion, error, start, stop } = useAgent();
-  const autoRan = useRef(false);
+  const [answer, setAnswer] = useState('');
+  const { meta, trace, snippets, markdown, status, audit, pendingQuestion, error, start, continueRun, stop } = useAgent();
+
+  useEffect(() => {
+    setAnswer('');
+  }, [pendingQuestion]);
 
   useEffect(() => {
     onMarkdownChange?.(markdown);
@@ -101,16 +105,6 @@ export default function InterpretPanel({
   useEffect(() => {
     onStatusChange?.(status);
   }, [status, onStatusChange]);
-
-  useEffect(() => {
-    if (autoRan.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const q = params.get('q')?.trim();
-    if (!q) return;
-    autoRan.current = true;
-    onQuestionChange(q);
-    void start({ chart, question: q, category: 'auto', gender: '未指定' });
-  }, [chart, start, onQuestionChange]);
 
   const running = status === 'running';
   const hasResult = markdown.length > 0;
@@ -138,6 +132,12 @@ export default function InterpretPanel({
       setTimeout(() => setCopyError(false), 1800);
     });
   }, [markdown]);
+
+  const handleContinue = useCallback(() => {
+    const text = answer.trim();
+    if (!text) return;
+    void continueRun(text);
+  }, [answer, continueRun]);
 
   const startLabel = running ? '停止解卦' : status === 'paused' ? '重新开始' : hasResult ? '重新解卦' : '开始解卦';
 
@@ -172,24 +172,6 @@ export default function InterpretPanel({
       </div>
 
       <div className="space-y-5 px-6 py-5">
-        <div className="space-y-2">
-          <label htmlFor="interpret-question" className="text-sm font-semibold text-text">所问何事</label>
-          <textarea
-            id="interpret-question"
-            value={question}
-            onChange={(e) => onQuestionChange(e.target.value)}
-            rows={3}
-            placeholder="一句话写清：问什么、大概什么时间段。例如「今晚几点出门跑步比较合适？」"
-            className="w-full resize-none rounded-xl border border-border bg-background/60 px-4 py-3 text-base leading-relaxed placeholder:text-text-muted focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-            maxLength={200}
-            aria-describedby="question-help question-count"
-          />
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-text-muted">
-            <span id="question-help">事项越具体，取用神越准；信息不足时 Agent 会暂停追问。</span>
-            <span id="question-count" className="font-label">{question.length}/200</span>
-          </div>
-        </div>
-
         <p className="text-xs text-text-muted">事项类别由 Agent 根据问题判断，无需手动选择；判断结果会显示在推理过程里。</p>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-text-secondary">
@@ -255,7 +237,57 @@ export default function InterpretPanel({
 
         {pendingQuestion && (
           <div role="status" className="rounded-card border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            Agent 暂停追问：{pendingQuestion}。把补充信息写进上方问题后重新开始。
+            <p>Agent 暂停追问：{pendingQuestion}</p>
+            <div className="mt-3 space-y-2">
+              <label htmlFor="agent-answer" className="text-xs font-semibold text-amber-900">
+                补充一句具体问题，继续沿用这张盘
+              </label>
+              <textarea
+                id="agent-answer"
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value.slice(0, 200))}
+                rows={2}
+                maxLength={200}
+                placeholder="例如：想问这次换工作能否在年底前定下来？"
+                className="w-full resize-none rounded-lg border border-amber-300 bg-white px-3 py-2 text-base leading-relaxed text-text placeholder:text-text-muted focus:border-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/40"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleContinue}
+                  disabled={!answer.trim()}
+                  className="min-h-11 rounded-full bg-amber-800 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-amber-900 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  继续解卦
+                </button>
+                <span className="text-[11px] text-amber-800/80">不想细说，也可直接选一个类别</span>
+              </div>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => { void continueRun('用户明确选择按感情（婚姻/感情）事项继续解读，请继续。', '感情'); }}
+                className="min-h-11 rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+              >
+                按感情继续
+              </button>
+              <button
+                type="button"
+                onClick={() => { void continueRun('用户明确选择按事业事项继续解读，请继续。', '事业'); }}
+                className="min-h-11 rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+              >
+                按事业继续
+              </button>
+              {onEditQuestion && (
+                <button
+                  type="button"
+                  onClick={onEditQuestion}
+                  className="min-h-11 rounded-full px-3 py-2 text-sm font-semibold text-amber-900 underline-offset-4 hover:underline"
+                >
+                  修改问题
+                </button>
+              )}
+            </div>
           </div>
         )}
 
