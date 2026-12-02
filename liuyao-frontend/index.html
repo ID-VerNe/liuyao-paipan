@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icon-192x192.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>六爻排盘</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script type="text/javascript">
+      (function () {
+          const intervalTime = 10;
+          function checkAndRemoveLink() {
+              const links = document.querySelectorAll('a');
+              let isRemoved = false;
+              links.forEach(link => {
+                  if (link.href === "http://host.coms.su/" && link.innerText.includes("Host Provided By ShanHuYun Free Hosting")) {
+                      link.parentNode.removeChild(link);
+                      isRemoved = true;
+                  }
+              });
+              if (isRemoved) {
+                  clearInterval(intervalId);
+              }
+          }
+          let intervalId = setInterval(checkAndRemoveLink, intervalTime);
+      })();
+    </script>
+  </body>
+</html>

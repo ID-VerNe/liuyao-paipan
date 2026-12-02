@@ -1,1 +1,5 @@
 参考书/
+kb/
+agent-config.local.php
+deploy/public_html/
+deploy/*.zip

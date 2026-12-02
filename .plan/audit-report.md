@@ -197,8 +197,8 @@ $term_angle = ($month - 1) * 30;  // 0°, 30°, 60°, 90°... 这是中气
 | 六神顺序 | `Constants.php:87-92` | 正确 |
 | 旬空算法 | `LiuYaoService.php:100-118` | 正确 |
 | gua.json 64卦宫位五行 | `data/gua.json` | 全部正确 |
-| index.php 钱币映射(7,8,9,6体系) | `index.php:22-32` | 正确 |
-| 科学生成随机数逻辑 | `index.php:29-32` | 正确 |
+| 钱币映射(7,8,9,6体系) | `api.php:40-54`(`$map_sum_to_coin`,原 `index.php:22-32` 同源,文件已删除) | 正确 |
+| 科学生成随机数逻辑 | `api.php:50-53`(原 `index.php:29-32` 同源,文件已删除) | 正确 |
 
 ---
 

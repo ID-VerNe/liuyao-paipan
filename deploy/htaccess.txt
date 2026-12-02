@@ -1,0 +1,37 @@
+# 六爻 Agent 虚拟主机入口（Apache）
+# 上传到站点根目录后改名为 .htaccess
+
+Options -Indexes
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # 运行时源码 / 语料 / 证书 / 开发文件不对外暴露
+  RewriteRule ^(certs|kb|src|skills|tests|tools|data|liuyao-frontend)(/|$) - [R=404,L,NC]
+  RewriteRule ^\.(git|plan)(/|$) - [R=404,L,NC]
+  RewriteRule ^(agent-config\.local\.php|README\.md|composer\.json|composer\.lock|package\.json|pnpm-lock\.yaml)$ - [R=404,L,NC]
+  RewriteRule ^agent\.php$ - [R=404,L,NC]
+  RewriteRule \.md$ - [R=404,L,NC]
+</IfModule>
+
+# mod_rewrite 不可用时的兜底
+<IfModule mod_alias.c>
+  RedirectMatch 404 ^/(certs|kb|src|skills|tests|tools|data|liuyao-frontend|\.git|\.plan)(/|$)
+</IfModule>
+
+<FilesMatch "^(agent-config\.local\.php|README\.md|composer\.(json|lock)|package\.json|pnpm-lock\.yaml)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+</IfModule>

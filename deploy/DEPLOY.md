@@ -1,0 +1,160 @@
+# 六爻 AI 解卦 Agent · 虚拟主机部署说明
+
+这套版本的运行形态是 **浏览器 Agent + 无状态 PHP 工具层**：
+
+- 浏览器里跑 `AgentLoop`：一个 `messages`、一个 `while` 循环，模型按需调用工具；
+- PHP 只负责排盘、事实层、规则/参考书查询、audit，以及转发 LLM 请求；
+- API Key 只在服务端配置文件中，浏览器永远不接触；
+- 不再需要 Cloudflare Worker，也不再依赖跨域 CORS。
+
+## 1. 环境要求
+
+- PHP **8.1+**（代码使用 `match`、typed properties、`str_starts_with`）
+- 扩展：`curl`、`mbstring`、`openssl`、`json`
+- Apache + `.htaccess`（`mod_rewrite` 推荐）；如果站点是纯 Nginx，需要把 `.htaccess` 的规则改写到 Nginx 配置
+- 可写临时目录（`llm.php` 的 IP 限流文件写在 `sys_get_temp_dir()`）
+- 上传后目录建议：`755`；文件：`644`
+
+## 2. 上传
+
+1. 先构建前端：
+
+   ```powershell
+   cd liuyao-frontend
+   pnpm install
+   pnpm build
+   ```
+
+2. 在项目根目录组装部署包：
+
+   ```powershell
+   pwsh -File deploy/build.ps1
+   ```
+
+   产物：
+   - `deploy/public_html/`：可直接上传的站点根目录
+   - `deploy/liuyao-agent-public_html.zip`：压缩包（包含 `.htaccess` 与 `agent-config.local.php`）
+
+3. 把 `public_html/` 里的**内容**上传到虚拟主机的站点根目录（通常是 `public_html/`）。不要上传成 `public_html/public_html/`。
+
+4. 包内包含 `agent-config.local.php`（API Key），不要提交到 git，也不要公开分享压缩包。
+
+## 3. 配置 Key（推荐放在 Web 根目录之外）
+
+`LlmProxy` 的查找顺序是：
+
+1. 环境变量 `LIUYAO_CONFIG_FILE`
+2. **Web 根目录的上一级** `agent-config.local.php`
+3. Web 根目录内的 `agent-config.local.php`
+
+最稳妥的做法：
+
+- 把压缩包里的 `agent-config.local.php` 移到站点根目录的上一级，例如：
+  - 网站根：`/home/USER/public_html/`
+  - 配置：`/home/USER/agent-config.local.php`
+- 确保这个文件不在浏览器可访问路径下；如果只能放在 Web 根目录，`.htaccess` 已配置拒绝访问，但上线后仍应验证直接访问返回 403/404。
+
+注意：部分共享主机（例如 InfinityFree）通过 FTP 上传到站点根目录上一级时，文件可能不会出现在父目录列表中；此时不要假设父目录配置可用。若 `health` 的 `hasKey` 为 `false`，先把配置放回 Web 根目录，确认 `hasKey=true`，再用 `.htaccess` 保护并验证直接访问被拒绝。
+
+配置内容：
+
+```php
+<?php
+return [
+    'base_url' => 'https://silicon.yuuverne.site/magpie/v1',
+    'model' => 'coarena/gpt-6-luna',
+    'api_key' => 'sk-...', // 只在服务端
+    'reasoning_effort' => 'max',
+    'max_tokens' => 0, // 0 = 不限制输出
+];
+```
+
+## 4. 目录保护
+
+`deploy/htaccess.txt` 会被复制成站点根目录的 `.htaccess`，它会：
+
+- 关闭目录列表；
+- 拒绝直接访问 `certs/`、`kb/`、`src/`、`skills/`、`tests/`、`tools/`、`data/`、`liuyao-frontend/`、`.git/`、`.plan/`；
+- 拒绝直接访问 `agent-config.local.php`、所有 `*.md` 与旧 `agent.php`；
+- 加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`。
+
+包内 `index.php` 只做 `302 -> /index.html`，用于兼容仍然优先执行 `index.php` 的旧主机。
+
+上线后逐一验证：
+
+```text
+https://你的域名/kb/chunks.json      -> 404
+https://你的域名/src/Agent/LlmProxy.php -> 404
+https://你的域名/certs/cacert.pem    -> 404
+https://你的域名/agent-config.local.php -> 403/404
+https://你的域名/agent.php           -> 404
+```
+
+如果站点是纯 Nginx 或 `.htaccess` 不生效，必须在主机面板里对上述路径加 deny 规则，不能只依赖文件权限。
+
+## 5. 冒烟测试
+
+按顺序测：
+
+```text
+GET  /api.php                     -> 返回一张排盘 JSON
+GET  /tools.php?action=stats      -> chunks / terms / php 版本
+GET  /llm.php?action=health       -> model / reasoning_effort / hasKey=true
+POST /llm.php                     -> 一次最小 messages 请求，确认网关可达
+```
+
+`/llm.php?action=health` 不应返回 `api_key`；`hasKey` 只能是布尔值。
+
+如果 `health` 返回 `hasKey=false`，优先检查配置文件位置和 PHP 进程是否有读权限。
+
+## 6. WAF / JS Challenge
+
+站点当前有 `aes.js` 的 JS challenge（`?i=1`）。正常浏览器进入页面后会拿到 cookie，同源 XHR 一般可以继续。
+
+如果出现：
+
+- `/api.php`、`/tools.php`、`/llm.php` 返回 challenge HTML 而不是 JSON；
+- 或 POST 被 WAF 拦截；
+
+需要在主机/WAF 面板把这三个路径加入白名单，或对它们关闭 JS challenge。不要关闭整站防护。
+
+### 宿主向 JSON 末尾追加广告
+
+InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON 后追加一小段广告 HTML。前端已经用 `parseJsonLoose` 做容错：先正常 `JSON.parse`，失败时从第一个 `{` / `[` 开始做括号配对，截出第一段完整 JSON，再忽略尾部 HTML。`/llm.php` 与 `/api.php` 也走同一解析器。
+
+这类注入是宿主行为，不是工具业务错误；如果广告内容较长或包含 JavaScript，仍应尽量换用不带广告注入的主机，或在面板关闭注入。上线后可用 `tools.php` 返回一个较大的 `lookup_rule` 结果，确认前端仍能继续工具循环。
+
+## 7. 运行链路
+
+```text
+浏览器
+  ├─ POST /tools.php  {tool, args, case}
+  │    ├─ cast_chart / inspect_chart
+  │    ├─ resolve_yongshen / get_facts
+  │    ├─ lookup_rule / search_references / read_reference
+  │    ├─ audit_draft / submit_report
+  │    └─ 服务端返回 {ok, summary, data, refs, next, warnings}
+  ├─ POST /llm.php   {messages, tools, tool_choice}
+  └─ 本地 save_draft / ask_user 只改浏览器里的 case
+```
+
+- `tools.php` 与 `llm.php` 都是**无状态**的；case 由浏览器持有。
+- `llm.php` 按 IP 每小时 120 次限流；如果多人共用或测试频繁，可调整 `llm.php` 中的阈值。
+- `llm.php` 的 `set_time_limit(0)` 在共享主机上可能被面板限制；如果单次请求被 30/60 秒切断，需要把面板的超时时间调高。
+
+## 8. 已排除的旧文件
+
+部署包**不包含**旧单轮 `agent.php`。新前端不再调用 `agent.php?action=plan`，只使用 `tools.php` + `llm.php`。
+
+如果线上仍有旧页面在调用 `agent.php`，请先确认它已经下线，再把旧文件从站点根目录移除。
+
+## 9. 上线后检查清单
+
+- [ ] 首页能打开，排盘正常
+- [ ] `/llm.php?action=health` 返回 `hasKey=true`
+- [ ] `/tools.php?action=stats` 返回 KB 统计
+- [ ] 问一次「今晚几点出门跑步比较合适」，能看到 tool trace
+- [ ] trace 里出现 `search_references`，最终稿「依据」有 `[S#]`
+- [ ] `audit_draft` 通过后才出现 `submit_report`
+- [ ] 直接访问 `kb/`、`src/`、`certs/`、`agent-config.local.php` 都是 404
+- [ ] 刷新页面后不会把 API Key 写进 localStorage / sessionStorage / URL

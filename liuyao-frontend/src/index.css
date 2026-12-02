@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+/* 本地字体：Noto Serif SC (中文宋体，仅简体中文子集 + 拉丁) */
+@import "@fontsource/noto-serif-sc/chinese-simplified-400.css";
+@import "@fontsource/noto-serif-sc/chinese-simplified-700.css";
+@import "@fontsource/noto-serif-sc/chinese-simplified-900.css";
+@import "@fontsource/noto-serif-sc/latin-400.css";
+@import "@fontsource/noto-serif-sc/latin-700.css";
+@import "@fontsource/noto-serif-sc/latin-900.css";
+
+/* 本地字体：Public Sans (英文标签，仅拉丁子集) */
+@import "@fontsource/public-sans/latin-400.css";
+@import "@fontsource/public-sans/latin-500.css";
+@import "@fontsource/public-sans/latin-600.css";
+
+@theme {
+  --color-primary: #8B2500;
+  --color-primary-hover: #A32B00;
+  --color-secondary: #2C2C2C;
+  --color-background: #F5F0E8;
+  --color-border: #D4C5B0;
+  --color-text: #3A3A3A;
+  --color-gold: #B8860B;
+  --color-card: #FFFFFF;
+  --color-shi: #0369A1;
+  --color-shi-bg: #E0F2FE;
+  --color-ying: #B91C1C;
+  --color-ying-bg: #FEE2E2;
+  --color-dong-bg: #FEF3C7;
+  --font-family-headline: 'Noto Serif SC', serif;
+  --font-family-body: 'Noto Serif SC', serif;
+  --font-family-label: 'Public Sans', sans-serif;
+}
+
+body {
+  background-color: var(--color-background);
+  font-family: var(--font-family-body);
+  color: var(--color-text);
+  margin: 0;
+  min-height: 100vh;
+}
+
+#root {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+/* Material Symbols Outlined 图标字体类 */
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: 'liga';
+}

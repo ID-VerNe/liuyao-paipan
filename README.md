@@ -42,6 +42,14 @@ src/
 │       ├── FushenService.php           # 伏神
 │       ├── GuaShenService.php          # 月卦身
 │       └── FanFuYinService.php         # 反吟伏吟
+├── Agent/                              # AI 解卦工具层
+│   ├── ChartTool.php                   # 排盘序列化
+│   ├── ChartFacts.php                  # 事实层
+│   ├── RuleBook.php                    # 规则按需加载
+│   ├── KnowledgeBase.php               # 参考书 BM25
+│   ├── DraftAudit.php                  # 确定性复核
+│   ├── ToolService.php                 # ToolCore
+│   └── LlmProxy.php                    # 服务端 LLM 代理
 ├── Domain/
 │   ├── Constants.php                   # 兼容层
 │   ├── Constants/
@@ -65,20 +73,133 @@ src/
 
 ## 运行要求
 
-- PHP 8.0+
-- `mbstring` 扩展
+- PHP 8.1+
+- `mbstring`、`curl`、`openssl`、`json` 扩展
+- 前端需要 Node.js / pnpm（仅开发与构建时需要）
 
 ## 快速开始
 
 ```bash
 git clone https://github.com/ID-VerNe/liuyao-paipan.git
 cd liuyao-paipan
-php -S localhost:8000
+php -S 127.0.0.1:8080
 ```
 
-浏览器打开 `http://localhost:8000` 即可使用。
+前端开发模式（Vite 会把 `/api.php`、`/tools.php`、`/llm.php` 代理到 8080）：
 
-运行测试：
+```bash
+cd liuyao-frontend
+pnpm install
+pnpm dev
+```
+
+## AI 解卦 Agent
+
+排盘结果下方新增「AI 解卦」面板。它不再是“一次请求塞满事实 + 预计算六步 + 单轮生成”，而是 **Pi-style 单 Agent 渐进式工具循环**：
+
+```text
+用户问题
+  ↓
+浏览器 AgentLoop（一个 messages + 一个 while 循环）
+  ↓
+LLM 决定下一步
+  ├─ 调工具 → 拿 observation → 回到 LLM
+  └─ 调 save_draft / audit_draft / submit_report → 成稿
+```
+
+- 一个 Agent，没有 Orchestrator、阶段 Agent 或 handoff；
+- 初始上下文只有小系统提示 + 用户问题 + 工具 schema；
+- 排盘、事实、规则、参考书都由工具按需加载，模型看到结果后再决定补查什么；
+- 确定性计算和硬校验留在 PHP：`cast_chart`、`get_facts`、`audit_draft`、`submit_report`；
+- 浏览器本地维护 `case`（chart/facts/evidence/draft），PHP 工具层无状态；
+- API Key 只在服务端 `agent-config.local.php`，浏览器不接触。
+
+### 工具
+
+`POST /tools.php`，Body `{tool, args, case}`，返回 `{ok, summary, data, refs, next, warnings}`。
+
+| 工具 | 作用 |
+|---|---|
+| `classify_question` | 问题分类、时间范围、自占/代占 |
+| `cast_chart` / `inspect_chart` | 起卦 / 查看六爻、世应、纳甲、变卦 |
+| `resolve_yongshen` | 按类别取用神，返回主用神与候选 |
+| `get_facts` | 旺衰、动变、特殊结构、应期，可按 section 拉取；`yingqi` 可带 `hours` |
+| `lookup_rule` | 从 `SKILL.md` / `ruleset.md` / `yongshen.md` 按 topic 取规则段 |
+| `search_references` | BM25 检索参考书，最多 3 条，返回 `[S#]` |
+| `read_reference` | 展开某条片段上下文 |
+| `audit_draft` | 确定性复核结构、引用、日期、用神、动爻、绝对化措辞 |
+| `submit_report` | 最终硬校验并提交 Markdown |
+
+前端本地工具还有 `save_draft`（写稿）与 `ask_user`（信息不足时暂停）。
+
+### 目录
+
+| 路径 | 作用 |
+|------|------|
+| `liuyao-frontend/src/agent/loop.ts` | Pi-style 单循环：LLM → tool_calls → observation → 下一轮 |
+| `liuyao-frontend/src/agent/tools.ts` | 12 个 OpenAI function schema、工具分发、`[S#]` 分配、检索 gate |
+| `liuyao-frontend/src/hooks/useAgent.ts` | Agent 状态、trace、audit、暂停/中止 |
+| `liuyao-frontend/src/components/organisms/InterpretPanel.tsx` | 真实 tool trace / audit UI |
+| `src/Agent/ToolService.php` | 无状态 ToolCore：分类、排盘、用神、事实、规则、检索、audit |
+| `src/Agent/ChartTool.php` | 排盘序列化，`api.php` 与 `tools.php` 共用 |
+| `src/Agent/ChartFacts.php` | 事实层：只算事实，不写结论 |
+| `src/Agent/RuleBook.php` | 规则按 topic 加载 |
+| `src/Agent/KnowledgeBase.php` | 参考书分块与 BM25 检索 |
+| `src/Agent/DraftAudit.php` | 解卦稿确定性复核 |
+| `src/Agent/LlmProxy.php` | 服务端 LLM 代理 |
+| `tools.php` / `llm.php` | 工具入口 / LLM 入口 |
+| `deploy/` | 虚拟主机部署包与说明 |
+
+### 构建知识库
+
+参考书不入库（`参考书/` 已在 .gitignore），首次运行或换书后需要生成索引：
+
+```bash
+node tools/build-kb.mjs
+```
+
+输出 `kb/chunks.json`、`kb/index.json`、`kb/manifest.json`（已 gitignore）。
+
+### 模型配置
+
+服务端 OpenAI 兼容配置，优先级：环境变量 > Web 根目录上一级配置 > Web 根目录配置 > 默认值。
+
+```php
+<?php
+return [
+    'base_url' => 'https://silicon.yuuverne.site/magpie/v1',
+    'model' => 'coarena/gpt-6-luna',
+    'api_key' => 'sk-...',       // 只放服务端
+    'reasoning_effort' => 'max',
+    'max_tokens' => 0,           // 0 = 不限制输出
+];
+```
+
+环境变量：`LIUYAO_LLM_BASE`、`LIUYAO_LLM_MODEL`、`LIUYAO_LLM_KEY`、`LIUYAO_LLM_REASONING`、`LIUYAO_CONFIG_FILE`、`LIUYAO_CA_BUNDLE`。
+
+### 本地开发
+
+```bash
+php -S 127.0.0.1:8080
+cd liuyao-frontend && pnpm dev
+```
+
+Vite 已代理 `/api.php`、`/tools.php`、`/llm.php` 到 `127.0.0.1:8080`。
+
+### 部署
+
+不再使用 Cloudflare Worker。前端由 Vite 构建成静态文件，与 PHP 入口一起同源托管在现有虚拟主机：
+
+```powershell
+cd liuyao-frontend && pnpm build
+cd ..
+pwsh -File deploy/build.ps1
+```
+
+产物是 `deploy/public_html/` 与 `deploy/liuyao-agent-public_html.zip`。上传、Key 放置、`.htaccess`、WAF 与冒烟测试详见 [`deploy/DEPLOY.md`](deploy/DEPLOY.md)。
+
+
+## 测试
 
 ```bash
 php tests/test_cases.php

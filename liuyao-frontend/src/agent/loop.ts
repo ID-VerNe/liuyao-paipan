@@ -1,0 +1,288 @@
+import type { DivinationResult } from '../types';
+import type {
+  AgentCase,
+  AgentTraceItem,
+  ToolEnvelope,
+} from '../types/agent';
+import { AGENT_TOOLS, executeTool } from './tools';
+import { parseJsonLoose } from '../lib/parseJson';
+
+interface ChatToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null;
+  tool_calls?: ChatToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface AgentRunRequest {
+  chart: DivinationResult;
+  question: string;
+  category: string;
+  gender: string;
+}
+
+export interface AgentRunCallbacks {
+  onTrace: (item: AgentTraceItem) => void;
+  onCase: (agentCase: AgentCase) => void;
+  onMeta?: (meta: { bengua: string; biangua: string; category: string; chartId: string }) => void;
+  onStatus?: (status: 'thinking' | 'tool' | 'writing' | 'done') => void;
+}
+
+export interface AgentRunResult {
+  status: 'done' | 'paused' | 'error' | 'aborted';
+  markdown?: string;
+  question?: string;
+  error?: string;
+}
+
+const MAX_STEPS = 24;
+const MAX_TOOL_CALLS = 24;
+const COMPACT_CHARS = 90000;
+
+const SYSTEM_PROMPT = `你是六爻解卦 Agent。你只负责在确定性事实层之上做规则推理、取象与表达。
+
+硬规则：
+1. 排盘、干支、世应、纳甲、六亲、旬空、月建、日辰、旺衰、动变、应期只能由工具给出；禁止自己推算、修改或补造。
+2. 先调用 classify_question 明确类别；再 inspect_chart / resolve_yongshen / get_facts。不要一次拉全量上下文。
+3. 需要规则时调用 lookup_rule；写稿前至少调用一次 search_references（最多 3 条），需要上下文再 read_reference。即使没检索到直接原文，也要留下这次检索记录。
+4. 写稿用 save_draft；提交前必须 audit_draft；有 issue 就改稿再 audit；最后 submit_report。save_draft 会拒绝没有检索记录的稿。
+5. 引用参考书只能写 [S#]，编号必须来自 search_references 的返回。事实层没有的日期、动爻、地支、书名一律不许编。
+6. 输出六节：## 一句话断语、## 取用神、## 旺衰与动变、## 应期、## 趋避建议、## 依据。
+7. 疾病、法律、投资、人身安全类问题，必须附现实建议，不作绝对化承诺。
+8. 信息不足或类别冲突时调用 ask_user，不要硬断。
+
+你的上下文很小；每一步只取当前需要的东西。`;
+
+function newCase(req: AgentRunRequest): AgentCase {
+  return {
+    chart: req.chart,
+    chartId: '',
+    question: req.question,
+    category: req.category || '其他',
+    gender: req.gender || '未指定',
+    evidence: [],
+    searchAttempted: false,
+    draft: '',
+  };
+}
+
+function traceId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function contentLength(messages: ChatMessage[]): number {
+  return messages.reduce((n, m) => n + (m.content?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
+}
+
+function compact(messages: ChatMessage[], agentCase: AgentCase): ChatMessage[] {
+  const system = messages.find((m) => m.role === 'system');
+  const firstUser = messages.find((m) => m.role === 'user');
+  const tail = messages.filter((m) => m.role !== 'system' && m.role !== 'user').slice(-10);
+  const factSummary = agentCase.facts
+    ? JSON.stringify({
+        yongshen: agentCase.facts.yongshen,
+        wangshuai: agentCase.facts.wangshuai,
+        dongbian: agentCase.facts.dongbian,
+        yingqi: agentCase.facts.yingqi,
+      }).slice(0, 3500)
+    : '（尚未取事实层）';
+  const handoff = `【case_handoff】类别：${agentCase.category}；问题：${agentCase.question}；证据：${agentCase.evidence.map((s) => s.citation + '《' + s.book + '》').join('、') || '无'}；稿件：${agentCase.draft ? agentCase.draft.length + ' 字' : '未保存'}；事实摘要：${factSummary}`;
+  return [
+    system ?? { role: 'system', content: SYSTEM_PROMPT },
+    firstUser ?? { role: 'user', content: agentCase.question },
+    { role: 'system', content: handoff },
+    ...tail,
+  ];
+}
+
+async function callLlm(messages: ChatMessage[], signal?: AbortSignal): Promise<ChatMessage> {
+  const response = await fetch('/llm.php', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages,
+      tools: AGENT_TOOLS,
+      tool_choice: 'auto',
+      stream: false,
+    }),
+    signal,
+  });
+  const text = await response.text();
+  let json: unknown;
+  try {
+    json = parseJsonLoose(text);
+  } catch {
+    throw new Error(`LLM 代理返回非 JSON：${text.slice(0, 200)}`);
+  }
+  const obj = json as Record<string, unknown>;
+  if (!response.ok || obj.ok === false) {
+    throw new Error(String(obj.message ?? `LLM 请求失败：HTTP ${response.status}`));
+  }
+  const choices = obj.choices as Array<{ message?: ChatMessage }> | undefined;
+  const message = choices?.[0]?.message;
+  if (!message) throw new Error('LLM 返回缺少 choices[0].message');
+  return {
+    role: 'assistant',
+    content: message.content ?? null,
+    tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls : undefined,
+  };
+}
+
+function parseArgs(raw: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(raw || '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+function summarizeResult(result: ToolEnvelope): string {
+  if (result.summary) return result.summary;
+  if (result.error) return `${result.error}：${result.message ?? ''}`;
+  return result.ok ? '完成' : '失败';
+}
+
+/**
+ * Pi-style 单 Agent 循环：
+ * LLM → tool_calls → observation → LLM，直到 submit_report 或 ask_user。
+ */
+export async function runAgent(
+  req: AgentRunRequest,
+  callbacks: AgentRunCallbacks,
+  signal?: AbortSignal,
+): Promise<AgentRunResult> {
+  const agentCase = newCase(req);
+  const messages: ChatMessage[] = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    {
+      role: 'user',
+      content: `所问何事：${req.question}\n事项类别（页面初选）：${agentCase.category}\n求测人性别：${agentCase.gender}\n\n页面已经完成排盘，chart 已放在 case 中。请先分类，再按需调用工具；不要一次把全部上下文拉满。`,
+    },
+  ];
+  let toolCalls = 0;
+
+  callbacks.onMeta?.({
+    bengua: req.chart.bengua.name,
+    biangua: req.chart.biangua.name,
+    category: agentCase.category,
+    chartId: '',
+  });
+
+  for (let step = 0; step < MAX_STEPS; step++) {
+    if (signal?.aborted) return { status: 'aborted' };
+    callbacks.onStatus?.('thinking');
+
+    if (contentLength(messages) > COMPACT_CHARS) {
+      const compacted = compact(messages, agentCase);
+      messages.splice(0, messages.length, ...compacted);
+      callbacks.onTrace({ id: traceId('compact'), type: 'assistant', label: `上下文压缩：保留最近 10 条工具交互`, ok: true });
+    }
+
+    let message: ChatMessage;
+    try {
+      message = await callLlm(messages, signal);
+    } catch (err) {
+      if (signal?.aborted) return { status: 'aborted' };
+      const text = err instanceof Error ? err.message : 'LLM 请求失败';
+      callbacks.onTrace({ id: traceId('error'), type: 'error', label: text, ok: false });
+      return { status: 'error', error: text };
+    }
+
+    messages.push(message);
+
+    const calls = message.tool_calls ?? [];
+    if (!calls.length) {
+      const content = message.content?.trim() ?? '';
+      if (content) {
+        callbacks.onTrace({ id: traceId('assistant'), type: 'assistant', label: `模型输出 ${content.length} 字`, result: content.slice(0, 1200), ok: true });
+        // 模型有时会直接写完稿；把它当作候选稿，但必须走工具复核
+        if (content.length > 300 && /^##\s+/m.test(content)) {
+          agentCase.draft = content;
+          callbacks.onCase(agentCase);
+        }
+      }
+      messages.push({
+        role: 'system',
+        content: '还没有通过工具提交。若稿子已经写好，请调用 save_draft 保存，然后 audit_draft；根据 issues 修稿，最后 submit_report。不要直接结束。',
+      });
+      continue;
+    }
+
+    for (const call of calls) {
+      if (signal?.aborted) return { status: 'aborted' };
+      toolCalls++;
+      if (toolCalls > MAX_TOOL_CALLS) {
+        const text = `工具调用超过上限 ${MAX_TOOL_CALLS}，请 audit 后提交`;
+        callbacks.onTrace({ id: traceId('error'), type: 'error', label: text, ok: false });
+        return { status: 'error', error: text };
+      }
+
+      const name = call.function.name;
+      const args = parseArgs(call.function.arguments);
+      callbacks.onTrace({ id: traceId('call'), type: 'tool_call', name, label: `调用 ${name}`, args, ok: true });
+      callbacks.onStatus?.('tool');
+
+      const started = performance.now();
+      const result = await executeTool(name, args, agentCase, signal);
+      const durationMs = Math.round(performance.now() - started);
+      callbacks.onTrace({
+        id: traceId('result'),
+        type: 'tool_result',
+        name,
+        label: summarizeResult(result),
+        result: result.data ?? result,
+        ok: result.ok,
+        durationMs,
+      });
+      callbacks.onCase(agentCase);
+
+      if (result.ok && result.data && (result.data as Record<string, unknown>).pause) {
+        const question = String((result.data as Record<string, unknown>).question ?? '请补充信息');
+        return { status: 'paused', question };
+      }
+
+      if (name === 'audit_draft') {
+        const audit = agentCase.audit;
+        callbacks.onTrace({
+          id: traceId('audit'),
+          type: 'audit',
+          label: audit?.ok ? '复核通过' : `复核未通过（${audit?.issues?.length ?? 0} 个问题）`,
+          result: audit,
+          ok: Boolean(audit?.ok),
+        });
+      }
+
+      messages.push({
+        role: 'tool',
+        tool_call_id: call.id,
+        name,
+        content: JSON.stringify(result),
+      });
+
+      if (name === 'submit_report') {
+        if (agentCase.final) {
+          callbacks.onTrace({ id: traceId('final'), type: 'final', label: '已提交解卦稿', result: agentCase.final, ok: true });
+          callbacks.onStatus?.('done');
+          return { status: 'done', markdown: agentCase.final };
+        }
+        // 被 audit 拒绝：继续循环，让模型修稿
+        messages.push({
+          role: 'system',
+          content: 'submit_report 被拒绝。请根据 data.audit.issues 修稿，save_draft 后重新 audit，再 submit_report。',
+        });
+      }
+    }
+  }
+
+  const text = `超过最大步数 ${MAX_STEPS}，未提交成稿`;
+  callbacks.onTrace({ id: traceId('error'), type: 'error', label: text, ok: false });
+  return { status: 'error', error: text };
+}
