@@ -20,6 +20,25 @@ class Storage
         } else {
             $dir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'liuyao-sec';
         }
+
+        // 防止把会话/配额/密钥写进 Web 根目录（F3 的同类问题）
+        $docRoot = isset($_SERVER['DOCUMENT_ROOT']) ? (string)$_SERVER['DOCUMENT_ROOT'] : '';
+        if ($docRoot !== '' && is_dir($docRoot)) {
+            $probe = realpath($dir);
+            if ($probe === false) {
+                $parent = realpath(dirname($dir));
+                $probe = $parent !== false ? $parent . DIRECTORY_SEPARATOR . basename($dir) : false;
+            }
+            $root = realpath($docRoot);
+            if ($probe !== false && $root !== false) {
+                $probe = str_replace('\\', '/', $probe);
+                $root = rtrim(str_replace('\\', '/', $root), '/');
+                if ($probe === $root || str_starts_with($probe, $root . '/')) {
+                    throw new \RuntimeException('安全数据目录不能位于 Web 根目录内');
+                }
+            }
+        }
+
         self::ensureDir($dir);
         return $dir;
     }
@@ -67,19 +86,20 @@ class Storage
 
     /**
      * 加锁读改写，返回修改后的数据；文件不存在时从空数组开始。
+     * 打开或加锁失败返回 null（调用方必须按失败处理，不能当成“空数据放行”）。
      *
      * @param callable(array): array $mutator
      */
-    public static function updateJson(string $file, callable $mutator): array
+    public static function updateJson(string $file, callable $mutator): ?array
     {
         self::ensureDir(dirname($file));
         $handle = @fopen($file, 'c+');
         if (!$handle) {
-            return [];
+            return null;
         }
         try {
             if (!flock($handle, LOCK_EX)) {
-                return [];
+                return null;
             }
             $raw = stream_get_contents($handle);
             $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
@@ -110,6 +130,9 @@ class Storage
     {
         $env = getenv('LIUYAO_SESSION_SECRET');
         if (is_string($env) && trim($env) !== '') {
+            if (strlen(trim($env)) < 32) {
+                throw new \RuntimeException('LIUYAO_SESSION_SECRET 至少需要 32 个字符');
+            }
             return trim($env);
         }
 

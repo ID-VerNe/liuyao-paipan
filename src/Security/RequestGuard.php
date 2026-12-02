@@ -94,6 +94,9 @@ class RequestGuard
         if ($existing['ok']) {
             $sid = (int)$existing['sid'];
             $extended = $this->sessions->extend($sid, $this->tokens->ttl());
+            if ($extended === null) {
+                return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE', 'status' => 503];
+            }
             $expiresAt = (int)($extended['expires_at'] ?? $existing['exp']);
             $ttl = max(1, $expiresAt - time());
             $issued = $this->tokens->issue($sid, $ttl);
@@ -114,10 +117,14 @@ class RequestGuard
 
         $mint = $this->quota->consumeMint($ip);
         if (!$mint['ok']) {
-            return ['ok' => false, 'error' => $mint['error'] ?? 'RATE_LIMITED', 'status' => 429];
+            $status = ($mint['error'] ?? '') === 'STORAGE_UNAVAILABLE' ? 503 : 429;
+            return ['ok' => false, 'error' => $mint['error'] ?? 'RATE_LIMITED', 'status' => $status];
         }
 
         $session = $this->sessions->create($ip, $ua);
+        if ($session === null) {
+            return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE', 'status' => 503];
+        }
         $ttl = max(1, (int)$session['expires_at'] - time());
         $issued = $this->tokens->issue((int)$session['id'], $ttl);
         return [

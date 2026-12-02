@@ -24,18 +24,23 @@ class SessionStore
     }
 
     /**
-     * @return array 新建的会话记录
+     * @return array|null 新建的会话记录；id 撞号或落盘失败时返回 null
      */
-    public function create(string $ip, string $ua): array
+    public function create(string $ip, string $ua): ?array
     {
         $this->prune();
 
         $id = 0;
-        for ($i = 0; $i < 5; $i++) {
+        $found = false;
+        for ($i = 0; $i < 10; $i++) {
             $id = random_int(1, 2147483647);
             if (!is_file($this->file($id))) {
+                $found = true;
                 break;
             }
+        }
+        if (!$found) {
+            return null;
         }
 
         $now = time();
@@ -50,8 +55,7 @@ class SessionStore
             'tokens' => 0,
             'refs' => [],
         ];
-        Storage::writeJson($this->file($id), $record);
-        return $record;
+        return Storage::writeJson($this->file($id), $record) ? $record : null;
     }
 
     public function read(int $id): ?array
@@ -72,6 +76,8 @@ class SessionStore
     /**
      * 校验令牌对应的会话仍然有效，且 IP / UA 与签发时一致。
      *
+     * 整个校验 + last_seen 更新在文件锁内完成，避免覆盖并发的计数写入。
+     *
      * @return array{ok: bool, session?: array, error?: string}
      */
     public function touch(int $id, string $ip, string $ua): array
@@ -79,26 +85,34 @@ class SessionStore
         if ($id <= 0 || !is_file($this->file($id))) {
             return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
         }
-        $data = Storage::readJson($this->file($id));
-        if (!$data) {
-            return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
-        }
-        if ((int)($data['expires_at'] ?? 0) <= time()) {
-            return ['ok' => false, 'error' => 'TOKEN_EXPIRED'];
-        }
-        if (!hash_equals((string)($data['ip_hash'] ?? ''), self::hash($ip))) {
-            return ['ok' => false, 'error' => 'TOKEN_IP_MISMATCH'];
-        }
-        if (!hash_equals((string)($data['ua_hash'] ?? ''), self::hash($ua))) {
-            return ['ok' => false, 'error' => 'TOKEN_UA_MISMATCH'];
-        }
 
-        $data['last_seen'] = time();
-        Storage::writeJson($this->file($id), $data);
-        return ['ok' => true, 'session' => $data];
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        $data = Storage::updateJson($this->file($id), function (array $d) use ($ip, $ua, &$result): array {
+            if (!$d) {
+                $result = ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+                return $d;
+            }
+            if ((int)($d['expires_at'] ?? 0) <= time()) {
+                $result = ['ok' => false, 'error' => 'TOKEN_EXPIRED'];
+                return $d;
+            }
+            if (!hash_equals((string)($d['ip_hash'] ?? ''), self::hash($ip))) {
+                $result = ['ok' => false, 'error' => 'TOKEN_IP_MISMATCH'];
+                return $d;
+            }
+            if (!hash_equals((string)($d['ua_hash'] ?? ''), self::hash($ua))) {
+                $result = ['ok' => false, 'error' => 'TOKEN_UA_MISMATCH'];
+                return $d;
+            }
+            $d['last_seen'] = time();
+            $result = ['ok' => true, 'session' => $d];
+            return $d;
+        });
+
+        return $data === null ? ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'] : $result;
     }
 
-    /** 续签时延长会话有效期，但不超过创建后 hardTtl 的硬上限 */
+    /** 续签时延长会话有效期，但不超过创建后 hardTtl 的硬上限（超出则压回硬上限） */
     public function extend(int $id, int $ttl): ?array
     {
         if ($id <= 0 || !is_file($this->file($id))) {
@@ -110,10 +124,7 @@ class SessionStore
             }
             $now = time();
             $hardCap = (int)($d['created_at'] ?? $now) + $this->hardTtl;
-            $next = min($now + $ttl, $hardCap);
-            if ($next > (int)($d['expires_at'] ?? 0)) {
-                $d['expires_at'] = $next;
-            }
+            $d['expires_at'] = min($now + $ttl, $hardCap);
             $d['last_seen'] = $now;
             return $d;
         });
@@ -130,9 +141,10 @@ class SessionStore
         if ($id <= 0 || !is_file($this->file($id))) {
             return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
         }
-        $result = ['ok' => false, 'error' => 'QUOTA_EXCEEDED'];
-        Storage::updateJson($this->file($id), function (array $d) use ($maxRequests, &$result): array {
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        $data = Storage::updateJson($this->file($id), function (array $d) use ($maxRequests, &$result): array {
             if (!$d) {
+                $result = ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
                 return $d;
             }
             if ((int)($d['requests'] ?? 0) >= $maxRequests) {
@@ -143,7 +155,7 @@ class SessionStore
             $result = ['ok' => true, 'requests' => $d['requests']];
             return $d;
         });
-        return $result;
+        return $data === null ? ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'] : $result;
     }
 
     /** 记录本会话被允许展开的 chunk id（由 search_references 返回） */
@@ -183,13 +195,16 @@ class SessionStore
         if ($id <= 0 || $tokens <= 0 || !is_file($this->file($id))) {
             return;
         }
-        Storage::updateJson($this->file($id), function (array $d) use ($tokens): array {
+        $ok = Storage::updateJson($this->file($id), function (array $d) use ($tokens): array {
             if (!$d) {
                 return $d;
             }
             $d['tokens'] = (int)($d['tokens'] ?? 0) + $tokens;
             return $d;
         });
+        if ($ok === null) {
+            error_log('liuyao: 会话 token 用量写入失败');
+        }
     }
 
     /** 清理超过硬上限的旧会话文件；每分钟最多执行一次 */

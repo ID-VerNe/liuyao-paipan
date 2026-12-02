@@ -97,7 +97,8 @@ class Quota
 
     private function consumeHourly(string $name, int $limit): array
     {
-        $result = ['ok' => true];
+        // 默认拒绝：拿不到锁/写不了文件时必须 fail-closed，不能放行
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         $data = Storage::updateJson($this->file($name), function (array $d) use ($limit, &$result): array {
             $now = time();
             if ((int)($d['hour_start'] ?? 0) <= $now - 3600) {
@@ -112,6 +113,9 @@ class Quota
             $result = ['ok' => true, 'remaining' => max(0, $limit - $d['hour_count'])];
             return $d;
         });
+        if ($data === null) {
+            return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        }
         if (!isset($result['remaining'])) {
             $result['remaining'] = max(0, $limit - (int)($data['hour_count'] ?? 0));
         }
@@ -120,7 +124,7 @@ class Quota
 
     private function bumpTokens(string $file, int $tokens): void
     {
-        Storage::updateJson($file, function (array $d) use ($tokens): array {
+        $ok = Storage::updateJson($file, function (array $d) use ($tokens): array {
             $day = date('Ymd');
             if ((string)($d['day'] ?? '') !== $day) {
                 $d['day'] = $day;
@@ -129,6 +133,9 @@ class Quota
             $d['tokens'] = (int)($d['tokens'] ?? 0) + $tokens;
             return $d;
         });
+        if ($ok === null) {
+            error_log('liuyao: 配额 token 计数写入失败');
+        }
     }
 
     private function todayTokens(string $file): int

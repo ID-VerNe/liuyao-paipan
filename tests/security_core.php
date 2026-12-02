@@ -145,6 +145,56 @@ $store->addTokens($session['id'], 100);
 $store->addTokens($session['id'], 50);
 eq(150, (int)($store->read($session['id'])['tokens'] ?? 0), '会话 token 累加 150');
 
+// touch 走文件锁，不能覆盖并发写入的计数
+$snapshot = $store->read($session['id']);
+$store->touch($session['id'], '1.2.3.4', 'UA-A');
+$after = $store->read($session['id']);
+eq((int)($snapshot['requests'] ?? 0), (int)($after['requests'] ?? 0), 'touch 不丢 requests');
+eq(150, (int)($after['tokens'] ?? 0), 'touch 不丢 tokens');
+eq(true, $store->hasRef($session['id'], 12), 'touch 不丢 refs');
+
+// 续签不占签发额度：同一会话续签不应消耗 mint 配额
+$mintGuard = new RequestGuard(
+    new TokenService('mint-secret', 1800),
+    new SessionStore($secRoot . '/mint-sessions', 1800),
+    new Quota($secRoot . '/mint-quota', ['mint_hour_ip' => 1])
+);
+$mintServer = ['REMOTE_ADDR' => '12.12.12.12', 'HTTP_USER_AGENT' => 'UA-M'];
+$mint1 = $mintGuard->issue($mintServer);
+ok($mint1['ok'] === true, '首次签发占用 1 次额度');
+$mint2 = $mintGuard->issue($mintServer + ['HTTP_X_LIUYAO_TOKEN' => $mint1['token']]);
+ok($mint2['ok'] === true, '续签不占签发额度');
+eq('RATE_LIMITED', $mintGuard->issue($mintServer)['error'] ?? '', '额度用尽后新签发被限');
+
+// Web 根目录防护：安全目录指向 Web 根内必须报错
+$oldDocRoot = $_SERVER['DOCUMENT_ROOT'] ?? null;
+$_SERVER['DOCUMENT_ROOT'] = $secRoot;
+putenv('LIUYAO_SEC_DIR=' . $secRoot . DIRECTORY_SEPARATOR . 'inside-web');
+$webRootRejected = false;
+try {
+    Storage::dataDir();
+} catch (\RuntimeException $e) {
+    $webRootRejected = true;
+}
+ok($webRootRejected, '安全数据目录位于 Web 根内时拒绝启动');
+putenv('LIUYAO_SEC_DIR=' . $secRoot);
+if ($oldDocRoot === null) {
+    unset($_SERVER['DOCUMENT_ROOT']);
+} else {
+    $_SERVER['DOCUMENT_ROOT'] = $oldDocRoot;
+}
+
+// 环境密钥强度校验
+putenv('LIUYAO_SESSION_SECRET=too-short');
+$shortKeyRejected = false;
+try {
+    Storage::secretKey();
+} catch (\RuntimeException $e) {
+    $shortKeyRejected = true;
+}
+ok($shortKeyRejected, '过短的 LIUYAO_SESSION_SECRET 被拒绝');
+putenv('LIUYAO_SESSION_SECRET');
+
 // ---------------------------------------------------------------- Quota
 echo "[Quota]\n";
 $qdir = $secRoot . '/quota';
@@ -177,6 +227,11 @@ eq('BUDGET_EXHAUSTED', $quota->checkBudget('10.10.10.10', 0)['error'] ?? '', '�
 // 跨日归零：直接写一个旧日期的计数文件
 Storage::writeJson($qdir . '/ip-' . hash('sha256', '6.6.6.6') . '.json', ['day' => '20000101', 'tokens' => 999]);
 eq(0, $quota->tokensTodayIp('6.6.6.6'), '跨日计数归零');
+
+// 跨小时归零：旧 hour_start 的计数不参与限流
+$hourQuota = new Quota($secRoot . '/quota-hour', ['req_hour_ip' => 2]);
+Storage::writeJson($secRoot . '/quota-hour/ip-' . hash('sha256', '11.11.11.11') . '.json', ['hour_start' => time() - 7200, 'hour_count' => 99]);
+ok($hourQuota->consumeRequestIp('11.11.11.11')['ok'] === true, '跨小时计数重置');
 
 // ---------------------------------------------------------------- Validator
 echo "[LlmRequestValidator]\n";
@@ -232,6 +287,8 @@ eq($issued1['sid'], $authed['sid'], '认证返回同一 sid');
 // Bearer 形式
 $bearer = $guard->authenticate($server + ['HTTP_AUTHORIZATION' => 'Bearer ' . $issued2['token']]);
 ok($bearer['ok'] === true, 'Authorization: Bearer 也可用');
+eq('UNAUTHORIZED', $guard->authenticate($server + ['HTTP_AUTHORIZATION' => 'Token ' . $issued2['token']])['error'] ?? '', '畸形 Bearer 被拒');
+ok($guard->authenticate($server + ['HTTP_X_LIUYAO_TOKEN' => $issued2['token'], 'HTTP_AUTHORIZATION' => 'Bearer garbage'])['ok'] === true, 'X-Liuyao-Token 优先于 Authorization');
 
 // 换 IP 重放
 eq('TOKEN_IP_MISMATCH', $guard->authenticate(['REMOTE_ADDR' => '5.5.5.5', 'HTTP_USER_AGENT' => 'UA-G', 'HTTP_X_LIUYAO_TOKEN' => $issued2['token']])['error'] ?? '', '换 IP 重放被拒');

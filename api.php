@@ -29,6 +29,11 @@ try {
     // 会话令牌签发 / 续签：/llm.php 与 /tools.php 认证用。
     // 令牌只放在响应体里，不进 Cookie、不进 URL，避免被日志或缓存带出去。
     if (($_GET['action'] ?? '') === 'session') {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+            http_response_code(405);
+            echo json_encode(['ok' => false, 'error' => 'METHOD_NOT_ALLOWED'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         header('Cache-Control: no-store');
         $issued = (new RequestGuard())->issue($_SERVER);
         if (!$issued['ok']) {
