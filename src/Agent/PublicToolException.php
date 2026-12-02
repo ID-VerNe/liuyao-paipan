@@ -37,11 +37,13 @@ final class PublicToolException extends \RuntimeException
      */
     public function __construct(string $errorCode, string $internalDetail = '', array $suggested = [])
     {
-        $entry = self::CATALOG[$errorCode] ?? ['工具执行失败', true, []];
-        $this->errorCode = isset(self::CATALOG[$errorCode]) ? $errorCode : 'TOOL_FAILED';
+        $known = isset(self::CATALOG[$errorCode]);
+        $entry = $known ? self::CATALOG[$errorCode] : ['工具执行失败', true, []];
+        $this->errorCode = $known ? $errorCode : 'TOOL_FAILED';
         $this->safeMessage = $entry[0];
         $this->retryable = (bool)$entry[1];
-        $this->suggested = $suggested ?: $entry[2];
+        // 未登记的 code 不允许携带调用方给的 suggested：目录是白名单，未知就不给建议
+        $this->suggested = $known ? ($suggested ?: $entry[2]) : [];
         // 父类 message 只用于日志，绝不进信封
         parent::__construct($internalDetail !== '' ? $internalDetail : $this->safeMessage);
     }

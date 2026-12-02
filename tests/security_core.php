@@ -448,9 +448,10 @@ eq('BAD_SECTION', $badSection['error'] ?? '', '非法分区回 BAD_SECTION');
 ok(in_array('get_facts', $badSection['suggested'] ?? [], true), 'BAD_SECTION 建议重取');
 
 // 未知异常仍然只能拿到通用码，不能把原文/类名塞回信封
-$unknown = new PublicToolException('SOMETHING_NEW', 'internal detail that must not leak: /var/www/secret');
+$unknown = new PublicToolException('SOMETHING_NEW', 'internal detail that must not leak: /var/www/secret', ['evil_tool']);
 eq('TOOL_FAILED', $unknown->errorCode, '未登记的错误码降级成 TOOL_FAILED');
 ok(!str_contains($unknown->safeMessage, 'internal detail'), '未登记错误的安全文案不回内部细节');
+eq([], $unknown->suggested, '未登记错误不采用调用方给的 suggested');
 
 // ---------------------------------------------------------------- Done
 echo "========================================\n";

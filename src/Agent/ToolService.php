@@ -453,7 +453,7 @@ class ToolService
             return $this->error('REFERENCE_FORBIDDEN', '该片段不在本会话的检索结果内，请先 search_references', ['search_references']);
         }
         $c = (new KnowledgeBase($this->root))->getChunk($id);
-        if (!$c) return $this->error('REFERENCE_NOT_FOUND', '没有这个片段，请先检索', ['search_references'], true);
+        if (!$c) return $this->error('REFERENCE_NOT_FOUND', '没有这个片段，请先检索', ['search_references']);
         return $this->envelope(
             '《' . $c['book'] . '》' . ($c['section'] ? '·' . $c['section'] : ''),
             ['reference' => $c],

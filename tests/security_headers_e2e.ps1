@@ -131,7 +131,7 @@ try {
     Check '不泄漏异常原文' (-not ($bad.Raw -match '爻值只能是'))
     Check '不泄漏类名/路径' (-not ($bad.Raw -match 'InvalidArgument|Exception|src\\'))
 
-    Write-Output '=== /tools.php 工具异常信封用通用文案 ==='
+    Write-Output '=== /tools.php 工具异常：可公开码 + 通用兜底 ==='
     # 该实例的 root 没有构建知识库索引，read_reference 会抛异常 -> 信封必须只给通用文案
     $r = Call 'POST' '/tools.php' $tok @{ tool = 'read_reference'; args = @{ chunk_id = 999 } }
     $body = [string]$r.Raw
