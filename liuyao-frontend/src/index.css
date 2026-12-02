@@ -14,30 +14,72 @@
 @import "@fontsource/public-sans/latin-600.css";
 
 @theme {
+  /* 品牌色 */
   --color-primary: #8B2500;
   --color-primary-hover: #A32B00;
   --color-secondary: #2C2C2C;
   --color-background: #F5F0E8;
   --color-border: #D4C5B0;
   --color-text: #3A3A3A;
-  --color-gold: #B8860B;
   --color-card: #FFFFFF;
-  --color-shi: #0369A1;
-  --color-shi-bg: #E0F2FE;
-  --color-ying: #B91C1C;
-  --color-ying-bg: #FEE2E2;
+
+  /* 文本层级：实色 token，不再用 opacity 乘法 */
+  --color-text-secondary: #6B5F54;
+  --color-text-muted: #6F6153;
+  --color-gold: #B8860B;
+  --color-gold-text: #8A6508;
+
+  /* 语义色：收敛到暖纸色系 */
+  --color-shi: #4A5A66;
+  --color-shi-bg: #E8EEF2;
+  --color-ying: #9C3B2E;
+  --color-ying-bg: #F7E4DF;
   --color-dong-bg: #FEF3C7;
-  --font-family-headline: 'Noto Serif SC', serif;
-  --font-family-body: 'Noto Serif SC', serif;
-  --font-family-label: 'Public Sans', sans-serif;
+
+  /* 字体：Tailwind v4 必须用 --font-*，否则 font-headline/font-label 不生成 */
+  --font-headline: 'Noto Serif SC', serif;
+  --font-body: 'Noto Serif SC', serif;
+  --font-label: 'Public Sans', 'Noto Serif SC', sans-serif;
+
+  /* 材质：两档 elevation */
+  --shadow-card: 0 1px 2px rgba(58, 58, 58, 0.06);
+  --shadow-action: 0 8px 24px rgba(139, 37, 0, 0.16);
+
+  /* 圆角：卡片 / 控件 / badge */
+  --radius-card: 0.75rem;
+  --radius-control: 999px;
+  --radius-badge: 0.375rem;
 }
 
-body {
-  background-color: var(--color-background);
-  font-family: var(--font-family-body);
-  color: var(--color-text);
-  margin: 0;
-  min-height: 100vh;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--color-background);
+    font-family: var(--font-body);
+    color: var(--color-text);
+    margin: 0;
+    min-height: 100vh;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-primary);
+    color: #fff;
+  }
 }
 
 #root {
@@ -46,21 +88,13 @@ body {
   margin: 0 auto;
 }
 
-/* Material Symbols Outlined 图标字体类 */
-.material-symbols-outlined {
-  font-family: 'Material Symbols Outlined';
-  font-weight: normal;
-  font-style: normal;
-  font-size: 24px;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-block;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  font-feature-settings: 'liga';
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

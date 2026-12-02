@@ -8,11 +8,11 @@ export interface HexagramCardProps {
 
 export default function HexagramCard({ data }: HexagramCardProps) {
   return (
-    <div className="bg-card rounded-xl p-8 border border-border text-center space-y-4">
+    <div className="space-y-4 rounded-card border border-border bg-card p-6 text-center sm:p-8">
       <Badge text={data.type} variant={data.type === '本卦' ? 'bengua' : 'biangua'} />
-      <h2 className="text-3xl font-bold">{data.name}</h2>
+      <h2 className="text-2xl font-bold sm:text-3xl">{data.name}</h2>
       <HexagramSymbol upper={data.upperSymbol} lower={data.lowerSymbol} />
-      <div className="flex justify-center gap-4 text-sm font-bold text-text">
+      <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm font-semibold text-text">
         <span>{data.gongwei}</span>
         {data.extra && <span>{data.extra}</span>}
         <span>五行：{data.wuxing}</span>

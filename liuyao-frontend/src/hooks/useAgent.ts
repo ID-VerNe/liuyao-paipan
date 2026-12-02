@@ -56,7 +56,7 @@ export function useAgent(): UseAgentReturn {
   const stop = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    setStatus((s) => (s === 'running' ? 'done' : s));
+    setStatus((s) => (s === 'running' ? 'aborted' : s));
   }, []);
 
   const start = useCallback(async (req: AgentRunRequest) => {
@@ -120,7 +120,7 @@ export function useAgent(): UseAgentReturn {
         setPendingQuestion(result.question ?? null);
         setStatus('paused');
       } else if (result.status === 'aborted') {
-        setStatus((s) => (s === 'running' ? 'done' : s));
+        setStatus((s) => (s === 'running' ? 'aborted' : s));
       } else {
         setError(result.error ?? '解卦失败');
         setStatus('error');

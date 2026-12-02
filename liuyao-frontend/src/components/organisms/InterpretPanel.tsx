@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DivinationResult } from '../../types';
-import type { AgentTraceItem } from '../../types/agent';
+import type { AgentTraceItem, InterpretStatus } from '../../types/agent';
 import { useAgent } from '../../hooks/useAgent';
+import { copyText } from '../../lib/clipboard';
 import Markdown from '../atoms/Markdown';
+import Icon from '../atoms/Icon';
+
+const AUDIT_LABELS: Record<string, string> = {
+  sections: '结构',
+  citations: '引用',
+  dates: '日期',
+  yongshen: '用神',
+  tone: '措辞',
+};
 
 const GENDERS = ['未指定', '男', '女'] as const;
 
@@ -16,46 +26,46 @@ function stringify(value: unknown): string {
 
 function typeLabel(type: AgentTraceItem['type']): string {
   switch (type) {
-    case 'tool_call': return 'CALL';
-    case 'tool_result': return 'OBS';
-    case 'audit': return 'AUDIT';
-    case 'final': return 'FINAL';
-    case 'error': return 'ERR';
-    default: return 'AI';
+    case 'tool_call': return '调用工具';
+    case 'tool_result': return '观察结果';
+    case 'audit': return '复核';
+    case 'final': return '完成';
+    case 'error': return '错误';
+    default: return '推理';
   }
 }
 
 function typeClass(type: AgentTraceItem['type'], ok?: boolean): string {
   if (type === 'error' || ok === false) return 'bg-red-50 text-red-700 border-red-200';
   if (type === 'audit') return 'bg-amber-50 text-amber-800 border-amber-200';
-  if (type === 'final') return 'bg-green-50 text-green-700 border-green-200';
+  if (type === 'final') return 'bg-primary/5 text-primary border-primary/20';
   if (type === 'tool_call') return 'bg-primary/5 text-primary border-primary/20';
-  return 'bg-background text-text/70 border-border';
+  return 'bg-background text-text-secondary border-border';
 }
 
 function TraceRow({ item }: { readonly item: AgentTraceItem }) {
   return (
-    <li className="rounded-lg border border-border/70 bg-background/50 px-3 py-2">
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className={`text-[10px] font-label px-1.5 py-0.5 rounded border ${typeClass(item.type, item.ok)}`}>
+    <li className="rounded-card border border-border/70 bg-background/50 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`rounded border px-1.5 py-0.5 text-[11px] font-label ${typeClass(item.type, item.ok)}`}>
           {typeLabel(item.type)}
         </span>
-        {item.name && <span className="text-[11px] font-bold text-text/80">{item.name}</span>}
-        <span className="text-xs text-text/65 break-all">{item.label}</span>
+        {item.name && <span className="text-xs font-semibold text-text-secondary">{item.name}</span>}
+        <span className="text-xs break-all text-text-secondary">{item.label}</span>
         {typeof item.durationMs === 'number' && (
-          <span className="text-[10px] text-text/40 font-label ml-auto">{item.durationMs}ms</span>
+          <span className="ml-auto text-[11px] text-text-muted font-label">{item.durationMs}ms</span>
         )}
       </div>
       {item.type === 'tool_call' && item.args !== undefined && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-[10px] text-text/45 select-none">参数</summary>
-          <pre className="mt-1 text-[10px] leading-relaxed text-text/55 whitespace-pre-wrap break-all">{stringify(item.args)}</pre>
+        <details className="mt-1">
+          <summary className="flex min-h-11 cursor-pointer select-none items-center text-xs text-text-muted">参数</summary>
+          <pre className="mt-1 whitespace-pre-wrap break-all text-[11px] leading-relaxed text-text-secondary">{stringify(item.args)}</pre>
         </details>
       )}
       {"result" in item && item.result !== undefined && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-[10px] text-text/45 select-none">观察结果</summary>
-          <pre className="mt-1 max-h-48 overflow-auto text-[10px] leading-relaxed text-text/55 whitespace-pre-wrap break-all">{stringify(item.result)}</pre>
+        <details className="mt-1">
+          <summary className="flex min-h-11 cursor-pointer select-none items-center text-xs text-text-muted">观察结果</summary>
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all text-[11px] leading-relaxed text-text-secondary">{stringify(item.result)}</pre>
         </details>
       )}
     </li>
@@ -67,17 +77,30 @@ export interface InterpretPanelProps {
   readonly question: string;
   readonly onQuestionChange: (value: string) => void;
   readonly onMarkdownChange?: (markdown: string) => void;
+  readonly onStatusChange?: (status: InterpretStatus) => void;
 }
 
-export default function InterpretPanel({ chart, question, onQuestionChange, onMarkdownChange }: InterpretPanelProps) {
+export default function InterpretPanel({
+  chart,
+  question,
+  onQuestionChange,
+  onMarkdownChange,
+  onStatusChange,
+}: InterpretPanelProps) {
   const [gender, setGender] = useState('未指定');
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const [showTrace, setShowTrace] = useState(false);
   const { meta, trace, snippets, markdown, status, audit, pendingQuestion, error, start, stop } = useAgent();
   const autoRan = useRef(false);
 
   useEffect(() => {
     onMarkdownChange?.(markdown);
   }, [markdown, onMarkdownChange]);
+
+  useEffect(() => {
+    onStatusChange?.(status);
+  }, [status, onStatusChange]);
 
   useEffect(() => {
     if (autoRan.current) return;
@@ -91,8 +114,10 @@ export default function InterpretPanel({ chart, question, onQuestionChange, onMa
 
   const running = status === 'running';
   const hasResult = markdown.length > 0;
+  const toolCalls = trace.filter((t) => t.type === 'tool_call').length;
 
   const handleStart = useCallback(() => {
+    setShowTrace(false);
     if (running) {
       stop();
       return;
@@ -104,62 +129,76 @@ export default function InterpretPanel({ chart, question, onQuestionChange, onMa
 
   const handleCopy = useCallback(() => {
     if (!markdown) return;
-    void navigator.clipboard.writeText(markdown).then(() => {
+    void copyText(markdown).then(() => {
+      setCopyError(false);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {
+      setCopyError(true);
+      setTimeout(() => setCopyError(false), 1800);
     });
   }, [markdown]);
 
+  const startLabel = running ? '停止解卦' : status === 'paused' ? '重新开始' : hasResult ? '重新解卦' : '开始解卦';
+
   return (
-    <section className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
-      <div className="px-6 py-5 border-b border-border flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-gold" />
-            <h2 className="text-xl font-black text-primary font-headline tracking-wide">AI 解卦</h2>
-            <span className="text-[10px] font-label px-2 py-0.5 rounded-full border border-border text-text/60">
-              Pi-style 单 Agent · 工具循环
+    <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-6 py-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-gold" />
+            <h2 className="font-headline text-lg font-black tracking-wide text-primary sm:text-xl">AI 解卦</h2>
+            <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-label text-text-secondary">
+              过程可核对
             </span>
           </div>
-          <p className="text-xs text-text/60 mt-1">
-            Agent 按需调用排盘、事实层、规则与参考书；每一步的 tool call / observation 都可展开核对。
+          <p className="mt-1 max-w-2xl text-xs leading-6 text-text-secondary">
+            Agent 会按需查看排盘、取用神、查规则与参考书；推理过程可以展开核对。
+          </p>
+          <p className="mt-1 text-[11px] text-text-muted">
+            当前盘：{chart.bengua.name} → {chart.biangua.name} · {chart.time}
           </p>
         </div>
         {meta && (
-          <div className="flex items-center gap-2 text-xs font-label flex-wrap">
-            <span className="px-2 py-1 rounded-full bg-background border border-border">{meta.bengua} → {meta.biangua}</span>
-            <span className="px-2 py-1 rounded-full bg-background border border-border">用神 {meta.yongshen.liuqin}</span>
-            {meta.yongshen.mode && <span className="px-2 py-1 rounded-full bg-background border border-border">{meta.yongshen.mode}</span>}
-            {meta.yongshen.level && <span className="px-2 py-1 rounded-full bg-background border border-border">旺衰 {meta.yongshen.level}</span>}
+          <div className="flex flex-wrap items-center gap-2 text-xs font-label text-text-secondary">
+            <span className="rounded-full border border-border bg-background px-2 py-1">{meta.bengua} → {meta.biangua}</span>
+            {meta.yongshen.liuqin !== '待取' && (
+              <span className="rounded-full border border-border bg-background px-2 py-1">用神 {meta.yongshen.liuqin}</span>
+            )}
+            {meta.yongshen.mode && <span className="rounded-full border border-border bg-background px-2 py-1">{meta.yongshen.mode}</span>}
+            {meta.yongshen.level && <span className="rounded-full border border-border bg-background px-2 py-1">旺衰 {meta.yongshen.level}</span>}
           </div>
         )}
       </div>
 
-      <div className="px-6 py-5 space-y-5">
+      <div className="space-y-5 px-6 py-5">
         <div className="space-y-2">
-          <label className="text-sm font-bold text-text">所问何事</label>
+          <label htmlFor="interpret-question" className="text-sm font-semibold text-text">所问何事</label>
           <textarea
+            id="interpret-question"
             value={question}
             onChange={(e) => onQuestionChange(e.target.value)}
             rows={3}
             placeholder="一句话写清：问什么、大概什么时间段。例如「今晚几点出门跑步比较合适？」"
-            className="w-full rounded-xl border border-border bg-background/60 px-4 py-3 text-sm leading-relaxed focus:outline-none focus:border-primary resize-y"
+            className="w-full resize-none rounded-xl border border-border bg-background/60 px-4 py-3 text-base leading-relaxed placeholder:text-text-muted focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
             maxLength={200}
+            aria-describedby="question-help question-count"
           />
-          <div className="flex justify-between text-[11px] text-text/50">
-            <span>事项越具体，取用神越准；信息不足时 Agent 会暂停追问。</span>
-            <span className="font-label">{question.length}/200</span>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-text-muted">
+            <span id="question-help">事项越具体，取用神越准；信息不足时 Agent 会暂停追问。</span>
+            <span id="question-count" className="font-label">{question.length}/200</span>
           </div>
         </div>
 
-        <p className="text-[11px] text-text/50">事项类别由 Agent 根据问题判断，无需手动选择；判断结果会显示在轨迹里。</p>
+        <p className="text-xs text-text-muted">事项类别由 Agent 根据问题判断，无需手动选择；判断结果会显示在推理过程里。</p>
 
-        <div className="flex items-center gap-3 text-xs text-text/70">
-          <span>求测人（可选）</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-text-secondary">
+          <span className="whitespace-nowrap">求测人（可选）</span>
           <select
             value={gender}
             onChange={(e) => setGender(e.target.value)}
-            className="px-2 py-1 rounded-lg border border-border bg-background/60"
+            className="h-11 rounded-lg border border-border bg-background/60 px-3 text-sm text-text focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+            aria-label="求测人性别"
           >
             {GENDERS.map((g) => (
               <option key={g} value={g}>
@@ -167,73 +206,101 @@ export default function InterpretPanel({ chart, question, onQuestionChange, onMa
               </option>
             ))}
           </select>
-          <span className="opacity-60">感情/婚姻类可填；不确定就留空</span>
+          <span className="basis-full text-xs text-text-muted sm:basis-auto">感情/婚姻类可填；不确定就留空</span>
         </div>
 
-        <div className="flex items-center gap-4 flex-wrap">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={handleStart}
             disabled={!running && !question.trim()}
-            className={`px-8 py-3 rounded-full font-bold text-sm transition-all shadow-sm ${
+            className={`min-h-11 rounded-full px-6 py-2.5 text-sm font-semibold transition-colors active:scale-[0.98] motion-reduce:transform-none ${
               running
                 ? 'bg-secondary text-white hover:opacity-90'
-                : 'bg-primary text-white hover:bg-primary-hover disabled:opacity-40 disabled:cursor-not-allowed'
+                : 'border border-primary/20 bg-primary text-white hover:bg-primary-hover disabled:border disabled:border-primary/20 disabled:bg-primary/10 disabled:text-primary/80 disabled:cursor-not-allowed'
             }`}
           >
-            {running ? '停止解卦' : hasResult ? '重新解卦' : '开始解卦'}
+            {startLabel}
           </button>
-          {hasResult && (
+          {hasResult && status === 'done' && (
             <button
               type="button"
               onClick={handleCopy}
-              className="px-5 py-3 rounded-full text-sm border border-border text-text/70 hover:border-primary hover:text-primary"
+              className={`flex min-h-11 items-center gap-2 rounded-full border px-4 py-2.5 text-sm transition-colors ${
+                copyError
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : 'border-border text-text-secondary hover:border-primary hover:text-primary'
+              }`}
             >
-              {copied ? '✓ 已复制' : '复制解卦稿'}
+              <Icon name={copied ? 'check' : 'copy'} size={16} />
+              {copyError ? '复制失败' : copied ? '已复制' : '复制解卦稿'}
             </button>
           )}
-          {status === 'done' && (
-            <span className="text-[11px] text-text/50 font-label">Agent 已完成 · {trace.filter((t) => t.type === 'tool_call').length} 次工具调用</span>
+          {status === 'done' && hasResult && (
+            <span className="text-xs text-text-muted font-label">已完成 · {toolCalls} 次工具调用</span>
           )}
         </div>
 
+        {status === 'aborted' && (
+          <p role="status" className="rounded-card border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            已停止 · 未完成{hasResult ? '；当前内容是一份未完成稿。' : '。'}
+          </p>
+        )}
+
         {error && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div role="alert" className="rounded-card border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         )}
 
         {pendingQuestion && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <div role="status" className="rounded-card border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
             Agent 暂停追问：{pendingQuestion}。把补充信息写进上方问题后重新开始。
           </div>
         )}
 
         {trace.length > 0 && (
-          <div className="rounded-xl border border-border/70 bg-background/40 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-text/70 tracking-wider">AGENT TRACE</span>
-              <span className="text-[10px] text-text/40 font-label">{trace.length} 条事件</span>
-            </div>
-            <ol className="space-y-2">
-              {trace.map((item) => <TraceRow key={item.id} item={item} />)}
-              {running && (
-                <li className="flex gap-3 items-center px-1">
-                  <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                  <span className="text-xs text-text/60">Agent 正在思考下一步…</span>
-                </li>
-              )}
-            </ol>
+          <div className="rounded-card border border-border/70 bg-background/40 p-4">
+            <button
+              type="button"
+              onClick={() => setShowTrace((v) => !v)}
+              aria-expanded={showTrace}
+              className="flex min-h-11 w-full items-center justify-between gap-3 text-left"
+            >
+              <span className="text-xs font-semibold text-text-secondary">推理过程 · {toolCalls} 次工具调用</span>
+              <span className="flex items-center gap-1 text-xs text-text-muted">
+                {showTrace ? '收起' : '展开'}
+                <Icon name={showTrace ? 'chevron-up' : 'chevron-down'} size={16} />
+              </span>
+            </button>
+            {showTrace && (
+              <ol className="mt-3 space-y-2">
+                {trace.map((item) => <TraceRow key={item.id} item={item} />)}
+                {running && (
+                  <li className="flex items-center gap-3 px-1 py-2">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent motion-reduce:animate-none" />
+                    <span className="text-xs text-text-secondary">Agent 正在思考下一步…</span>
+                  </li>
+                )}
+              </ol>
+            )}
+            {running && !showTrace && (
+              <p className="mt-2 text-xs text-text-muted">Agent 正在推理下一步…</p>
+            )}
           </div>
         )}
 
         {audit && (
-          <div className={`rounded-xl border px-4 py-3 text-xs ${audit.ok ? 'border-green-200 bg-green-50 text-green-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
-            <div className="font-bold mb-1">{audit.ok ? '复核通过' : '复核未通过'}</div>
+          <div className={`rounded-card border px-4 py-3 text-xs ${
+            audit.ok
+              ? 'border-primary/20 bg-primary/5 text-primary'
+              : 'border-amber-200 bg-amber-50 text-amber-800'
+          }`}>
+            <div className="mb-1 font-semibold">{audit.ok ? '复核通过' : '复核未通过'}</div>
             {audit.checks && (
               <ul className="space-y-0.5">
                 {audit.checks.map((c) => (
-                  <li key={c.name}>{c.ok ? '✓' : '✗'} {c.name}：{c.detail}</li>
+                  <li key={c.name}>{c.ok ? '✓' : '✗'} {AUDIT_LABELS[c.name] ?? '校验'}：{c.detail}</li>
                 ))}
               </ul>
             )}
@@ -245,51 +312,53 @@ export default function InterpretPanel({ chart, question, onQuestionChange, onMa
           </div>
         )}
 
-        {status === 'running' && !hasResult && (
-          <div className="text-center py-6 text-sm text-text/50">
-            <span className="inline-block w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin align-middle mr-2" />
+        {running && !hasResult && (
+          <div className="py-4 text-center text-sm text-text-muted">
+            <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" />
             Agent 正在逐步探索…
           </div>
         )}
 
         {hasResult && (
-          <div className="rounded-xl border border-border bg-card px-5 py-5">
-            <div className="flex items-center gap-2 mb-3 pb-3 border-b border-border/60">
-              <span className="text-xs font-black tracking-[0.2em] text-gold font-label">解卦稿</span>
-              <span className="text-[10px] text-text/40">
-                {meta ? `${meta.bengua} → ${meta.biangua}` : ''}
+          <div className="rounded-card border border-border bg-card px-5 py-5">
+            <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-border/60 pb-3">
+              <span className="font-label text-xs font-black tracking-[0.2em] text-gold-text">解卦稿</span>
+              <span className="text-[11px] text-text-muted">
+                {meta ? `${meta.bengua} → ${meta.biangua}` : `${chart.bengua.name} → ${chart.biangua.name}`}
               </span>
             </div>
-            <Markdown content={markdown} />
-            {running && <span className="inline-block w-2 h-4 bg-primary/60 animate-pulse align-middle" />}
+            <div className="mx-auto max-w-[42em]">
+              <Markdown content={markdown} />
+              {running && <span className="inline-block h-4 w-2 animate-pulse bg-primary/60 align-middle motion-reduce:animate-none" />}
+            </div>
           </div>
         )}
 
         {snippets.length > 0 && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-text/70 tracking-wider">参考书取证</span>
-              <span className="text-[10px] text-text/40 font-label">{snippets.length} 段 · 来自本地语料库</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-text-secondary">参考书取证</span>
+              <span className="text-[11px] text-text-muted font-label">{snippets.length} 段 · 本地语料库</span>
             </div>
             {snippets.map((s) => (
-              <details key={s.citation + s.chunk_id} className="rounded-lg border border-border/70 bg-background/50 px-3 py-2">
-                <summary className="cursor-pointer text-xs text-text/75 select-none">
-                  <span className="text-gold font-label mr-2">[{s.citation}]</span>
-                  《{s.book}》{s.section ? <span className="text-text/45"> · {s.section}</span> : null}
+              <details key={s.citation + s.chunk_id} className="rounded-card border border-border/70 bg-background/50 px-3 py-2">
+                <summary className="flex min-h-11 cursor-pointer select-none items-center text-xs text-text-secondary">
+                  <span className="mr-2 font-label text-gold-text">[{s.citation}]</span>
+                  《{s.book}》{s.section ? <span className="text-text-muted"> · {s.section}</span> : null}
                 </summary>
-                <p className="mt-2 text-[11px] leading-relaxed text-text/60">{s.text}</p>
+                <p className="mt-2 text-xs leading-relaxed text-text-secondary">{s.text}</p>
               </details>
             ))}
           </div>
         )}
 
         {!hasResult && status === 'idle' && (
-          <p className="text-[11px] text-text/45 leading-relaxed">
-            这是一条真实的 Agent 轨迹：模型先分类，再按需取排盘/用神/事实，查规则和原典，写稿后由确定性 audit 复核，通过才提交。
+          <p className="text-xs leading-relaxed text-text-muted">
+            这是一条真实的 Agent 轨迹：模型先分类，再按需取排盘/用神/事实，查规则和原典，写稿后由确定性复核，通过才提交。
           </p>
         )}
 
-        <p className="text-[10px] text-text/40 leading-relaxed border-t border-border/50 pt-3">
+        <p className="border-t border-border/50 pt-3 text-xs leading-relaxed text-text-muted">
           提示：六爻属于中华传统文化中的占断体系，本解卦只提供观察角度与决策参考，不构成医疗、法律、投资或人身安全建议；重大决策请以现实条件与专业意见为准。
         </p>
       </div>

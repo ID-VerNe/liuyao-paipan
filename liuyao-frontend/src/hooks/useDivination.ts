@@ -12,6 +12,18 @@ export interface UseDivinationReturn {
 
 const API_BASE = '';
 
+function messageForError(err: unknown): string {
+  if (err instanceof Error) {
+    const status = err.message.match(/API 请求失败: (\d{3})/)?.[1];
+    if (status === '502') return '服务暂时不可用（502）。请检查网络后重试，或先查看示例数据。';
+    if (status) return `排盘服务返回 ${status}。请稍后重试，或先查看示例数据。`;
+    if (err.message.includes('Failed to fetch')) return '无法连接排盘服务。请检查网络后重试，或先查看示例数据。';
+    console.error('[divination]', err);
+    return '排盘服务暂时不可用，请稍后重试，或先查看示例数据。';
+  }
+  return '未知错误，请稍后重试。';
+}
+
 export function useDivination(): UseDivinationReturn {
   const [result, setResult] = useState<DivinationResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -47,9 +59,8 @@ export function useDivination(): UseDivinationReturn {
         setCoins(data.coins);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : '未知错误';
-      setError(message);
-      setResult(null);
+      // 重排失败不清空上一次成功结果；页面用非阻塞提示说明仍在显示旧盘。
+      setError(messageForError(err));
     } finally {
       setLoading(false);
     }

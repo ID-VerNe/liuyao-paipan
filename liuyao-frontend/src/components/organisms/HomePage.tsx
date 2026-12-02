@@ -1,12 +1,15 @@
 import { useEffect, useState, useCallback } from 'react';
 import type { DivinationResult } from '../../types';
+import type { InterpretStatus } from '../../types/agent';
 import { mockResult } from '../../data/mockData';
 import { useDivination } from '../../hooks/useDivination';
+import { copyText } from '../../lib/clipboard';
 import TimeInfo from '../molecules/TimeInfo';
 import HexagramCard from '../molecules/HexagramCard';
 import YaoTable from '../molecules/YaoTable';
 import FeatureCard from '../molecules/FeatureCard';
 import InterpretPanel from './InterpretPanel';
+import Icon from '../atoms/Icon';
 
 export interface HomePageProps {
   readonly result?: DivinationResult;
@@ -18,22 +21,25 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const [useFallback, setUseFallback] = useState(false);
   const [question, setQuestion] = useState('');
   const [interpretMarkdown, setInterpretMarkdown] = useState('');
+  const [interpretStatus, setInterpretStatus] = useState<InterpretStatus>('idle');
 
-  // Fallback to mock data if API fails and user clicks "use mock data"
-  const effectiveResult = apiResult ?? (useFallback ? propResult ?? mockResult : null);
+  // Fallback to mock data if the API fails and the user chooses to view an example.
+  const effectiveResult = useFallback ? propResult ?? mockResult : apiResult;
 
-  // Auto-generate on mount
+  // Auto-generate on mount, unless a result was supplied for preview.
   useEffect(() => {
+    if (propResult) return;
     performDivination();
-  }, [performDivination]);
+  }, [performDivination, propResult]);
 
   // A new chart invalidates the previous interpretation.
   useEffect(() => {
     setInterpretMarkdown('');
+    setInterpretStatus('idle');
   }, [effectiveResult?.time]);
 
   const handleCopy = useCallback(() => {
-    if (!effectiveResult) return;
+    if (!effectiveResult || useFallback) return;
 
     const lines: string[] = [];
     lines.push('# 排盘');
@@ -69,8 +75,8 @@ export default function HomePage({ result: propResult }: HomePageProps) {
       lines.push(`**三合局**: ${effectiveResult.sanhe}`);
     }
 
-    // Only append question and interpretation when an AI reading actually exists.
-    if (interpretMarkdown.trim()) {
+    // Only append a completed reading; partial drafts stay out of the copy.
+    if (interpretStatus === 'done' && interpretMarkdown.trim()) {
       lines.push('');
       lines.push('# 问题');
       lines.push('');
@@ -83,31 +89,27 @@ export default function HomePage({ result: propResult }: HomePageProps) {
 
     const markdown = lines.join('\n');
 
-    navigator.clipboard.writeText(markdown).then(() => {
+    void copyText(markdown).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }).catch(() => {
-      // Fallback for older browsers
-      const ta = document.createElement('textarea');
-      ta.value = markdown;
-      ta.style.position = 'fixed';
-      ta.style.left = '-9999px';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setCopied(false);
     });
-  }, [effectiveResult, question, interpretMarkdown]);
+  }, [effectiveResult, question, interpretMarkdown, interpretStatus, useFallback]);
 
   const handleRetry = useCallback(() => {
+    setUseFallback(false);
     performDivination();
   }, [performDivination]);
 
   const handleUseFallback = useCallback(() => {
     setUseFallback(true);
   }, []);
+
+  const handleExitFallback = useCallback(() => {
+    setUseFallback(false);
+    performDivination();
+  }, [performDivination]);
 
   const features = effectiveResult
     ? [
@@ -118,45 +120,67 @@ export default function HomePage({ result: propResult }: HomePageProps) {
       ].filter((f) => f.value)
     : [];
 
+  const canCopy = !useFallback && interpretStatus === 'done' && Boolean(interpretMarkdown.trim());
+
   return (
     <div className="min-h-screen bg-background">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:border focus:border-primary focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:text-primary"
+      >
+        跳到主要内容
+      </a>
 
-      <main className="max-w-[960px] mx-auto px-4 py-12 space-y-8">
-        {/* 标题 */}
-        <div className="text-center space-y-4">
-          <h1 className="text-5xl font-black text-primary tracking-widest font-headline">
+      <main id="main" tabIndex={-1} className="mx-auto max-w-[960px] space-y-6 px-4 py-8 outline-none sm:space-y-8 sm:py-12">
+        <div className="space-y-4 text-center">
+          <h1 className="font-headline text-4xl font-black tracking-widest text-primary sm:text-5xl">
             六爻排盘
           </h1>
-          <p className="text-xs tracking-tighter text-text opacity-80 font-label">
+          <p className="font-label text-xs tracking-normal text-text-secondary">
             纳甲 · 世应 · 六亲 · 六神 · 伏神 · 月卦身 · 反吟伏吟 · 自坐长生 · 三合局
           </p>
-          <div className="w-16 h-1 bg-primary mx-auto mt-6" />
+          <div className="mx-auto mt-6 h-1 w-16 bg-primary" />
         </div>
 
-        {/* 加载状态 */}
-        {loading && !effectiveResult && (
-          <div className="text-center py-16 space-y-4">
-            <div className="inline-block w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-            <p className="text-text opacity-60">正在排盘...</p>
+        {useFallback && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <p>
+              <strong>示例数据</strong> · {mockResult.time} · 非真实起卦；此盘不参与 AI 解卦与复制。
+            </p>
+            <button
+              type="button"
+              onClick={handleExitFallback}
+              className="min-h-11 cursor-pointer rounded-full border border-amber-300 px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+            >
+              退出示例并重排
+            </button>
           </div>
         )}
 
-        {/* 错误状态 */}
+        {loading && !effectiveResult && (
+          <div className="space-y-4 py-16 text-center">
+            <div className="inline-block h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent motion-reduce:animate-none" />
+            <p className="text-text-secondary">正在排盘...</p>
+          </div>
+        )}
+
         {error && !effectiveResult && (
-          <div className="text-center py-16 space-y-4">
-            <div className="bg-red-50 border border-red-200 rounded-xl p-6 max-w-md mx-auto">
-              <p className="text-red-700 font-bold mb-2">排盘失败</p>
-              <p className="text-red-500 text-sm mb-4">{error}</p>
-              <div className="flex justify-center gap-3">
+          <div className="py-16">
+            <div className="mx-auto max-w-md rounded-card border border-red-200 bg-red-50 p-6 text-center">
+              <p className="mb-2 text-sm font-semibold text-red-700">排盘失败</p>
+              <p className="mb-4 text-sm leading-6 text-red-700">{error}</p>
+              <div className="flex flex-wrap justify-center gap-3">
                 <button
+                  type="button"
                   onClick={handleRetry}
-                  className="bg-primary hover:bg-primary-hover text-white font-bold px-6 py-2 rounded-full transition-all text-sm"
+                  className="min-h-11 cursor-pointer rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
                 >
                   重试
                 </button>
                 <button
+                  type="button"
                   onClick={handleUseFallback}
-                  className="border border-border text-text font-bold px-6 py-2 rounded-full transition-all text-sm hover:bg-card"
+                  className="min-h-11 cursor-pointer rounded-full border border-border px-5 py-2.5 text-sm font-semibold text-text-secondary transition-colors hover:bg-card"
                 >
                   使用示例数据
                 </button>
@@ -165,65 +189,87 @@ export default function HomePage({ result: propResult }: HomePageProps) {
           </div>
         )}
 
-        {/* 加载中但已有旧数据 */}
-        {loading && effectiveResult && (
-          <div className="text-center py-2">
-            <div className="inline-block w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin mr-2 align-middle" />
-            <span className="text-sm text-text opacity-60 align-middle">重新排盘中...</span>
+        {error && effectiveResult && !useFallback && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <p>重排失败：{error} 仍显示上一次排盘（{effectiveResult.time}）。</p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="min-h-11 cursor-pointer rounded-full border border-amber-300 px-4 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+            >
+              再试一次
+            </button>
           </div>
         )}
 
-        {/* 排盘结果 */}
+        {loading && effectiveResult && (
+          <div className="py-1 text-center">
+            <span className="mr-2 inline-block h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" />
+            <span className="align-middle text-sm text-text-secondary">重新排盘中...</span>
+          </div>
+        )}
+
         {effectiveResult && (
           <>
-            {/* 时间信息 */}
             <TimeInfo data={effectiveResult} />
 
-            {/* 卦象卡片 */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2 md:gap-6">
               <HexagramCard data={effectiveResult.bengua} />
               <HexagramCard data={effectiveResult.biangua} />
             </div>
 
-            {/* 六爻表格 */}
             <YaoTable yaos={effectiveResult.yaos} />
 
-            {/* 增强功能卡片 */}
             {features.length > 0 && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="flex flex-wrap justify-center gap-3">
                 {features.map((f) => (
-                  <FeatureCard key={f.title} title={f.title} value={f.value} />
+                  <div key={f.title} className="w-[calc(50%-0.375rem)] min-w-0 sm:w-[220px]">
+                    <FeatureCard title={f.title} value={f.value} />
+                  </div>
                 ))}
               </div>
             )}
 
-            {/* AI 解卦 */}
-            <InterpretPanel
-              chart={effectiveResult}
-              question={question}
-              onQuestionChange={setQuestion}
-              onMarkdownChange={setInterpretMarkdown}
-            />
+            {useFallback ? (
+              <section className="rounded-card border border-amber-200 bg-amber-50 p-5 text-sm leading-7 text-amber-900">
+                <p className="font-semibold">示例数据不参与 AI 解卦</p>
+                <p className="mt-1">当前显示的是 2024-10-24 的示例盘，仅用于查看表格与排版；请退出示例后重新排盘，再开始解卦。</p>
+              </section>
+            ) : (
+              <InterpretPanel
+                key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}`}
+                chart={effectiveResult}
+                question={question}
+                onQuestionChange={setQuestion}
+                onMarkdownChange={setInterpretMarkdown}
+                onStatusChange={setInterpretStatus}
+              />
+            )}
 
-            {/* 底部按钮 */}
-            <div className="flex flex-col items-center gap-6 pt-12">
-              <div className="flex gap-4">
+            <div className="flex flex-col items-center gap-5 pt-6 sm:gap-6 sm:pt-12">
+              <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:gap-4">
+                {canCopy && (
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    title="包含排盘、问题与已完成的解卦稿"
+                    className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-6 py-3 text-sm font-semibold text-white shadow-action transition-colors hover:bg-primary-hover active:scale-[0.98] motion-reduce:transform-none sm:w-auto"
+                  >
+                    <Icon name={copied ? 'check' : 'copy'} size={16} />
+                    {copied ? '已复制' : '复制全部'}
+                  </button>
+                )}
                 <button
-                  onClick={handleCopy}
-                  className="bg-primary hover:bg-primary-hover text-white font-bold px-12 py-3 rounded-full transition-all active:scale-95 shadow-lg flex items-center gap-2 cursor-pointer"
-                >
-                  <span>{copied ? '✓' : '📋'}</span>
-                  {copied ? '已复制' : '复制全部 (Markdown)'}
-                </button>
-                <button
+                  type="button"
                   onClick={handleRetry}
                   disabled={loading}
-                  className="border border-primary text-primary font-bold px-8 py-3 rounded-full transition-all hover:bg-primary hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-primary px-6 py-3 text-sm font-semibold text-primary transition-colors hover:bg-primary hover:text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
                 >
+                  <Icon name="refresh" size={16} />
                   重新排盘
                 </button>
               </div>
-              <p className="text-xs text-text opacity-60">
+              <p className="text-center text-xs leading-6 text-text-secondary">
                 提示：本系统基于京氏易传与增删卜易纳甲理论体系
               </p>
             </div>
