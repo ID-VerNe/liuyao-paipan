@@ -59,6 +59,9 @@ try {
     Set-Content -LiteralPath (Join-Path $hitDir '.env') -Value ('LIUYAO_LLM_KEY=' + $sampleEnv) -NoNewline
     $pem = "-----BEGIN " + "RSA PRIVATE KEY-----`nMIIBOgIBAAJBAK`n-----END RSA PRIVATE KEY-----"
     Set-Content -LiteralPath (Join-Path $hitDir 'd.txt') -Value $pem -NoNewline
+    # PKCS#8 加密私钥头，和上面只差一个前缀词，不能漏
+    $pemEnc = "-----BEGIN " + "ENCRYPTED PRIVATE KEY-----`nMIIBOgIBAAJBAK`n-----END ENCRYPTED PRIVATE KEY-----"
+    Set-Content -LiteralPath (Join-Path $hitDir 'g.txt') -Value $pemEnc -NoNewline
     Set-Content -LiteralPath (Join-Path $hitDir 'e.ini') -Value ("`$x = '" + $sampleEntropy + "';") -NoNewline
     Set-Content -LiteralPath (Join-Path $hitDir 'f.js') -Value ('$blob = "' + $sampleB64 + '";') -NoNewline
 
@@ -71,15 +74,18 @@ try {
     Check '命中 JSON 规则' ($r.Text -match '规则=JSON 里的密钥字段')
     Check '命中 env 规则' ($r.Text -match '规则=env 风格密钥赋值')
     Check '命中私钥块规则' ($r.Text -match '规则=私钥块')
+    Check 'PKCS#8 加密私钥头也被报' ($r.Text -match 'g\.txt.*规则=私钥块')
     Check '命中高熵规则' ($r.Text -match '规则=高熵字符串')
     Check '命中 base64 规则' ($r.Text -match '规则=Base64 密钥块')
     Check '输出不打印命中的值' (-not ($r.Text -match [regex]::Escape($sampleSk)))
 
     # pem 后缀里的私钥块必须仍被抓住（证书会静音高熵规则，但不能连私钥一起放过）
     Set-Content -LiteralPath (Join-Path $hitDir 'leaked.pem') -Value $pem -NoNewline
+    Set-Content -LiteralPath (Join-Path $hitDir 'leaked-enc.pem') -Value $pemEnc -NoNewline
     Set-Content -LiteralPath (Join-Path $hitDir 'ca.pem') -Value $sampleB64 -NoNewline
     $rPem = RunScan @($hitDir)
     Check 'pem 里的私钥块仍被报' ($rPem.Text -match 'leaked\.pem.*规则=私钥块')
+    Check 'pem 里的加密私钥块仍被报' ($rPem.Text -match 'leaked-enc\.pem.*规则=私钥块')
     Check 'pem 里的普通 base64 不误报' (-not ($rPem.Text -match 'ca\.pem'))
 
     Write-Output '=== 不应误报的写法 ==='

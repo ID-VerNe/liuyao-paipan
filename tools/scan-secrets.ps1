@@ -9,6 +9,8 @@
 
   命中时退出码 1，并把 file:line 与命中的规则名打出来（不打印命中的值本身）。
   只用于提交前/打包前的自检，不是密钥管理方案，也不能证明“没有密钥”。
+  注意：显式 `-Path <文件>` 表示“我就是要扫这个文件”，会跳过锁文件/二进制扩展名/豁免目录的判断
+  （所以显式扫 pnpm-lock.yaml 会出一堆完整性哈希的误报）；不带 -Path 的默认目录遍历才走豁免。
 #>
 param(
     [string[]]$Path = @(),
@@ -36,7 +38,8 @@ $ErrorActionPreference = 'Stop'
 $rules = @(
     @{ Name = 'sk- 前缀密钥';        Regex = 'sk-[A-Za-z0-9_\-]{16,}' },
     @{ Name = 'AWS access key';      Regex = 'AKIA[0-9A-Z]{16}' },
-    @{ Name = '私钥块';              Regex = '-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY(?: BLOCK)?-----' },
+    # 头部形态很多：RSA / EC / OPENSSH / DSA / PGP / ENCRYPTED(PKCS#8 加密私钥) / 无前缀
+    @{ Name = '私钥块';              Regex = '-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----' },
     @{ Name = '硬编码 api_key 赋值'; Regex = '(?i)api[_-]?key["'']?\s*(?:=>|=|:)\s*["'']?[A-Za-z0-9_\-\.]{12,}' },
     @{ Name = 'JSON 里的密钥字段';   Regex = '(?i)"(?:api[_-]?key|secret|token|password|passwd|credential)"\s*:\s*"[^"]{12,}"' },
     @{ Name = 'env 风格密钥赋值';    Regex = '(?im)^\s*(?:export\s+)?[A-Z0-9_]*(?:APIKEY|API_KEY|SECRET|_TOKEN|PASSWORD|PASSWD|CREDENTIAL|KEY)\s*=\s*["'']?[A-Za-z0-9_\-\.\+/]{20,}["'']?\s*$' },
