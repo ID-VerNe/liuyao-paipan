@@ -196,7 +196,7 @@ return [
 
 - `LIUYAO_SESSION_SECRET`：会话令牌签名密钥，至少 32 个字符；不设置时自动生成到下方安全数据目录，只生成一次。
 - `LIUYAO_SEC_DIR`：会话、配额与密钥文件的存放目录，**必须在 Web 根目录之外**（默认 `sys_get_temp_dir()/liuyao-sec`，若指向 Web 根内会直接报错）。Web 根判定依赖 `$_SERVER['DOCUMENT_ROOT']`；CLI 下该值不存在时不做此项校验，部署时请确保目录本身在站点根之外。
-- 日 token 预算（`LIUYAO_MAX_TOKENS_PER_IP_DAY` / `LIUYAO_MAX_TOKENS_GLOBAL_DAY`）走“预留 → 上游 → 结算”：`/llm.php` 在调上游前用 `reserveBudget()` 原子地把预计消耗计入 IP 与全局计数器（同一把锁，避免并发一起放行），上游失败会全额退回，实际 usage 高于/低于预留按差额补退。默认 `0` 表示不限。
+- 日 token 预算（`LIUYAO_MAX_TOKENS_PER_IP_DAY` / `LIUYAO_MAX_TOKENS_GLOBAL_DAY`）走“预留 → 上游 → 结算”：`/llm.php` 在调上游前用 `reserveBudget()` 原子地把预计消耗计入 IP 与全局计数器（同一把锁，避免并发一起放行），上游失败会全额退回，实际 usage 高于/低于预留按差额补退。**默认 `0` 表示不限，也就是本地默认没有日消费上限**——这是为了不打断正常使用而刻意保留的默认，key 一旦被盗用必须靠**网关侧日预算**兜底（见 `deploy/SECURITY-CHECKLIST.md` C 段）。要开本地这层，设成非 0 值（起始参考 `2000000`，单次完整解卦约 2~7 万 token，约合几十次）。
 - 多机部署时各机器独立计数与密钥；当前部署形态是单虚拟主机。
 
 
