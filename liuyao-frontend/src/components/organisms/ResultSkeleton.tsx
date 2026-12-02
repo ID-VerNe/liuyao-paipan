@@ -5,8 +5,9 @@ export interface ResultSkeletonProps {
 export default function ResultSkeleton({ waitSeconds = 0 }: ResultSkeletonProps) {
   return (
     <div className="space-y-6">
-      <p className="text-center text-sm text-text-secondary">
-        正在排盘，请稍候。{waitSeconds >= 3 ? ` 已等待 ${waitSeconds} 秒。` : ''}
+      <p role="status" aria-live="off" className="text-center text-sm text-text-secondary">
+        <span>正在排盘，请稍候。</span>
+        {waitSeconds >= 3 && <span aria-hidden="true"> 已等待 {waitSeconds} 秒。</span>}
       </p>
       <div aria-hidden="true" className="space-y-6">
         <div className="grid grid-cols-2 gap-4 rounded-card border border-border bg-card p-5 shadow-card max-[359px]:grid-cols-1 sm:p-6">

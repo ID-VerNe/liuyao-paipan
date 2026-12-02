@@ -280,7 +280,9 @@ export default function HomePage({ result: propResult }: HomePageProps) {
 
         <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {loading
-            ? '正在排盘。'
+            ? effectiveResult
+              ? '正在重新排盘，仍显示上一次盘面。'
+              : '正在排盘。'
             : error
               ? ''
               : useFallback
@@ -442,8 +444,9 @@ export default function HomePage({ result: propResult }: HomePageProps) {
               onRecast={handleRetry}
             />
             {loading && effectiveResult && !useFallback && (
-              <p role="status" className="rounded-card border border-border/70 bg-background/50 px-4 py-3 text-center text-xs leading-6 text-text-secondary">
-                正在重新排盘，仍显示上一次盘面（{effectiveResult.time}）…{waitSeconds >= 3 ? ` 已等待 ${waitSeconds} 秒。` : ''}
+              <p role="status" aria-live="off" className="rounded-card border border-border/70 bg-background/50 px-4 py-3 text-center text-xs leading-6 text-text-secondary">
+                <span>正在重新排盘，仍显示上一次盘面（{effectiveResult.time}）…</span>
+                {waitSeconds >= 3 && <span aria-hidden="true"> 已等待 {waitSeconds} 秒。</span>}
               </p>
             )}
 
