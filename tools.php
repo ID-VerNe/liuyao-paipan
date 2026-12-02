@@ -68,6 +68,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
     exit;
 }
 
+// 只有 GET（stats）与 POST（工具调用）两种方法
+if (!in_array(($_SERVER['REQUEST_METHOD'] ?? 'GET'), ['GET', 'POST'], true)) {
+    header('Allow: GET, POST');
+    tools_error(405, 'METHOD_NOT_ALLOWED');
+}
+
 // Origin 只当 CSRF 防护，不是认证边界
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($origin !== '') {

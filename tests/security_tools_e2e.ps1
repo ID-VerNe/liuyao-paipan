@@ -165,6 +165,10 @@ try {
     $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ args = @{} }
     Check '缺 tool -> 400' ($r.Code -eq 400)
 
+    $r = CallApi $baseA 'PUT' '/tools.php' $tokA @{ tool = 'search_references'; args = @{ query = '用神' } }
+    Check 'PUT -> 405' ($r.Code -eq 405)
+    Check '方法错误码 METHOD_NOT_ALLOWED' ([string]$r.Json.error -eq 'METHOD_NOT_ALLOWED')
+
     Write-Output '=== 未认证不加载知识库（server E：站点里没有 kb/）==='
     StartApp 18105 $siteNoKb @{}
     $baseE = 'http://127.0.0.1:18105'

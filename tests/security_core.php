@@ -355,6 +355,12 @@ ok($toolQuota->consumeRequestIp('1.1.1.1')['ok'] === true, '工具分钟计数�
 Storage::writeJson($secRoot . '/quota-tool/tool-ip-' . hash('sha256', '2.2.2.2') . '.json', ['window_start' => time() - 120, 'window_count' => 99]);
 ok($toolQuota->consumeToolMinuteIp('2.2.2.2')['ok'] === true, '跨分钟窗口计数重置');
 
+// 计数文件被写坏时必须拒绝，而不是当成“清零重来”（否则删/截断文件就等于重置限流）
+file_put_contents($secRoot . '/quota-tool/tool-ip-' . hash('sha256', '3.3.3.3') . '.json', '{broken json');
+eq('STORAGE_UNAVAILABLE', $toolQuota->consumeToolMinuteIp('3.3.3.3')['error'] ?? '', '损坏的工具计数文件 fail-closed');
+file_put_contents($secRoot . '/quota-hour/ip-' . hash('sha256', '12.12.12.12') . '.json', 'not-json');
+eq('STORAGE_UNAVAILABLE', $hourQuota->consumeRequestIp('12.12.12.12')['error'] ?? '', '损坏的小时计数文件 fail-closed');
+
 // ---------------------------------------------------------------- ToolService 引用门禁
 echo "[ToolService 引用门禁]\n";
 $kbRoot = __DIR__ . '/fixtures';

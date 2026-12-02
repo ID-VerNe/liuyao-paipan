@@ -126,7 +126,7 @@ class Quota
             $d['hour_count'] = (int)($d['hour_count'] ?? 0) + 1;
             $result = ['ok' => true, 'remaining' => max(0, $limit - $d['hour_count'])];
             return $d;
-        });
+        }, true);
         if ($data === null) {
             return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         }
@@ -153,7 +153,7 @@ class Quota
             $d['window_count'] = (int)($d['window_count'] ?? 0) + 1;
             $result = ['ok' => true, 'remaining' => max(0, $limit - $d['window_count'])];
             return $d;
-        });
+        }, true);
         if ($data === null) {
             return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         }
