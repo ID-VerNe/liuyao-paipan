@@ -41,7 +41,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     lines.push(`${effectiveResult.biangua.gongwei} (${effectiveResult.biangua.wuxing})`);
     lines.push('');
     lines.push('## 六爻详情');
-    lines.push('| 爻位 | 世应 | 动静 | 爻象 | 六神 | 地支 | 五行 | 六亲 | 十二长生 | 伏神 |');
+    lines.push('| 爻位 | 世应 | 动静 | 爻象 | 六神 | 地支 | 五行 | 六亲 | 自坐长生 | 伏神 |');
     lines.push('|------|------|------|------|------|------|------|------|----------|------|');
     for (const yao of effectiveResult.yaos) {
       const dong = yao.isMoving ? '动' : '静';
@@ -109,7 +109,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             六爻排盘
           </h1>
           <p className="text-xs tracking-tighter text-text opacity-80 font-label">
-            纳甲 · 世应 · 六亲 · 六神 · 伏神 · 月卦身 · 反吟伏吟 · 十二长生 · 三合局
+            纳甲 · 世应 · 六亲 · 六神 · 伏神 · 月卦身 · 反吟伏吟 · 自坐长生 · 三合局
           </p>
           <div className="w-16 h-1 bg-primary mx-auto mt-6" />
         </div>

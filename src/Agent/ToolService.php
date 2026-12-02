@@ -202,13 +202,22 @@ class ToolService
     {
         $facts = $this->facts($args['question'] ?? null, $args['category'] ?? null);
         $y = $facts['yongshen'];
+        $fushenText = '';
+        if (!empty($facts['fushen_all'])) {
+            $parts = array_map(
+                fn($f) => $f['position'] . '下伏' . $f['dizhi'] . $f['wuxing'] . $f['liuqin'],
+                $facts['fushen_all']
+            );
+            $fushenText = '；卦有伏神：' . implode('、', $parts);
+        }
         return $this->envelope(
-            '用神：' . $y['liuqin'] . '（' . $y['mode'] . '）' . (!empty($y['note']) ? '；' . $y['note'] : ''),
+            '用神：' . $y['liuqin'] . '（' . $y['mode'] . '）' . (!empty($y['note']) ? '；' . $y['note'] : '') . $fushenText,
             [
                 'yongshen' => $y,
                 'shi' => $facts['shi'],
                 'ying' => $facts['ying'],
                 'shiying' => $facts['shiying'],
+                'fushen_all' => $facts['fushen_all'],
                 'chart_id' => ChartTool::hash($this->requireChart()),
             ],
             [],
@@ -235,6 +244,7 @@ class ToolService
             'ying' => $facts['ying'],
             'shiying' => $facts['shiying'],
             'yongshen' => $facts['yongshen'],
+            'fushen_all' => $facts['fushen_all'],
             'wangshuai' => $facts['wangshuai'],
             'assists' => $facts['assists'],
             'dongbian' => $facts['dongbian'],

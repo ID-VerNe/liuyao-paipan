@@ -5,7 +5,7 @@ export interface YaoTableProps {
   readonly yaos: readonly YaoDetail[];
 }
 
-const TABLE_HEADERS = ['爻位', '世应', '动静', '爻象', '六神', '地支', '五行', '六亲', '十二长生', '伏神'] as const;
+const TABLE_HEADERS = ['爻位', '世应', '动静', '爻象', '六神', '地支', '五行', '六亲', '自坐长生', '伏神'] as const;
 
 export default function YaoTable({ yaos }: YaoTableProps) {
   return (

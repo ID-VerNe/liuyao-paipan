@@ -364,6 +364,18 @@ echo "\n";
 echo "\n";
 
 // ==========================================
+// 测试14：年柱以立春为界（2026 应为丙午）
+// ==========================================
+echo "--- 测试14: 年柱干支 ---\n";
+$timeInfo = new TimeInfoService();
+$year2026 = $timeInfo->getDivinationTimeInfo(new DateTime('2026-12-02', new DateTimeZone('Asia/Shanghai')))[0];
+$year2025 = $timeInfo->getDivinationTimeInfo(new DateTime('2025-12-02', new DateTimeZone('Asia/Shanghai')))[0];
+assert_eq('丙午', $year2026, '2026-12-02 年柱=丙午');
+assert_eq('乙巳', $year2025, '2025-12-02 年柱=乙巳');
+
+echo "\n";
+
+// ==========================================
 // 汇总
 // ==========================================
 echo "========================================\n";

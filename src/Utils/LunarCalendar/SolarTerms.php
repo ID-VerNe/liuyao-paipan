@@ -182,9 +182,9 @@ class SolarTerms
      */
     public static function calculateSolarTermJd($year, $angle)
     {
-        // 估算一个初始儒略日
-        // 每年大约365.2422天，每个节气大约15.2184天
-        $jd_approx = self::J2000 + ($year - 2000) * 365.2422 + ($angle / 360) * 365.2422;
+        // 估算一个初始儒略日：从当年 1 月 1 日起，按太阳黄经对应的年内日数估算。
+        // 不能直接用 angle/360 * 365.2422，否则立春等前半年节气会从年末起算，迭代到下一年的同一节气。
+        $jd_approx = self::J2000 + ($year - 2000) * 365.2422 + (((int)$angle + 79) % 360);
 
         $jd1 = $jd_approx;
         for ($i = 0; $i < 10; $i++) { // 迭代10次以逼近

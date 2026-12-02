@@ -21,6 +21,7 @@ class ChartFacts
     ];
     private const HE = ['子' => '丑', '丑' => '子', '寅' => '亥', '卯' => '戌', '辰' => '酉', '巳' => '申', '午' => '未', '未' => '午', '申' => '巳', '酉' => '辰', '戌' => '卯', '亥' => '寅'];
     private const CHONG = ['子' => '午', '丑' => '未', '寅' => '申', '卯' => '酉', '辰' => '戌', '巳' => '亥', '午' => '子', '未' => '丑', '申' => '寅', '酉' => '卯', '戌' => '辰', '亥' => '巳'];
+    private const HAI = ['子' => '未', '丑' => '午', '寅' => '巳', '卯' => '辰', '辰' => '卯', '巳' => '寅', '午' => '丑', '未' => '子', '申' => '亥', '酉' => '戌', '戌' => '酉', '亥' => '申'];
     private const GAN = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
     private const ZHI = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
     private const CHANGSHENG = ['长生', '沐浴', '冠带', '临官', '帝旺', '衰', '病', '死', '墓', '绝', '胎', '养'];
@@ -159,6 +160,25 @@ class ChartFacts
             }
         }
         return null;
+    }
+
+    /** 全卦伏神列表：即使采用神，也要让模型看到盘面还有哪些伏神 */
+    private function allFushen(): array
+    {
+        $out = [];
+        foreach ($this->yaos as $y) {
+            $f = $this->parseFushen($y['fushen'] ?? '');
+            if ($f) {
+                $out[] = [
+                    'position' => $y['position'] ?? '',
+                    'hidden_under' => ($y['dizhi'] ?? '') . ($y['wuxing'] ?? '') . ' ' . ($y['liuqin'] ?? ''),
+                    'dizhi' => $f['dizhi'],
+                    'wuxing' => $f['wuxing'],
+                    'liuqin' => $f['liuqin'],
+                ];
+            }
+        }
+        return $out;
     }
 
     private function changshengState(string $wuxing, string $zhi): string
@@ -303,6 +323,8 @@ class ChartFacts
             $wx = $y['wuxing'] ?? '';
             $rel = $this->relation($wx, $yongElement);
             $role = $y['liuqin'] ?? '';
+            $monthPo = $this->monthZhi !== '' && (self::CHONG[$dizhi] ?? '') === $this->monthZhi;
+            $dayMu = (WuxingConst::WUXING_RUMU[$wx] ?? '') === $this->dayZhi;
 
             $entry = [
                 'index' => $i,
@@ -310,11 +332,17 @@ class ChartFacts
                 'liuqin' => $role,
                 'dizhi' => $dizhi,
                 'wuxing' => $wx,
+                'animal' => $y['animal'] ?? '',
                 'relation_to_yongshen' => $rel,
+                'month_po' => $monthPo,
+                'day_mu' => $dayMu,
                 'bian' => null,
             ];
 
             $text = "{$entry['position']}{$role}{$dizhi}{$wx}动";
+            if (!empty($entry['animal'])) $text .= "（{$entry['animal']}）";
+            if ($monthPo) $text .= "，临月破";
+            if ($dayMu) $text .= "，入日墓";
             if ($rel === '生') $text .= "，生用神{$yongElement}，为助";
             elseif ($rel === '克') $text .= "，克用神{$yongElement}，为阻";
             elseif ($rel === '比和') $text .= "，与用神同气，为帮";
@@ -330,17 +358,19 @@ class ChartFacts
                 if ((WuxingConst::PROGRESSION_MAP[$dizhi] ?? '') === $bianZhi) $jin = '化进神';
                 elseif ((WuxingConst::PROGRESSION_MAP[$bianZhi] ?? '') === $dizhi) $jin = '化退神';
                 $bianKong = in_array($bianZhi, $this->kong, true);
+                $bianLiuqin = $this->liuqinOf($bianWx);
 
                 $entry['bian'] = [
                     'dizhi' => $bianZhi,
                     'wuxing' => $bianWx,
+                    'liuqin' => $bianLiuqin,
                     'back_relation' => $backRel,
                     'to_yongshen' => $toYong,
                     'jin' => $jin,
                     'kong' => $bianKong,
                 ];
 
-                $text .= "；变{$bianZhi}{$bianWx}";
+                $text .= "；变{$bianZhi}{$bianWx}（{$bianLiuqin}）";
                 if ($backRel === '生') $text .= "，回头生本爻，力量增强";
                 elseif ($backRel === '克') $text .= "，回头克本爻，动而受挫";
                 elseif ($backRel === '受生') $text .= "，本爻生变爻，力量外泄";
@@ -500,6 +530,7 @@ class ChartFacts
     {
         $target = $this->yongshenRole();
         $found = $this->findYongshen($target);
+        $fushenAll = $this->allFushen();
 
         $candidates = [];
         foreach ($found['indices'] as $i) {
@@ -564,6 +595,10 @@ class ChartFacts
             !empty($this->chart['sanhe']) ? '三合局：' . $this->chart['sanhe'] : null,
             !empty($this->chart['fanfuYin']) ? '反吟伏吟：' . $this->chart['fanfuYin'] : null,
         ])));
+        $shiYao = $this->yaoSummary($this->shiIndex);
+        if ($shiYao && $this->dayZhi !== '' && (self::HAI[$shiYao['dizhi']] ?? '') === $this->dayZhi) {
+            $special[] = "日辰{$this->dayZhi}与世爻{$shiYao['dizhi']}相害（相穿），主身心不够舒展或临事纠结";
+        }
 
         $shiYing = $this->shiYingRelation();
         $lines = $this->buildLines($found, $primary, $note, $wangshuai, $yingqi, $special, $shiYing, $dongbian, $isFushen);
@@ -592,6 +627,7 @@ class ChartFacts
                 'fei' => $fei,
                 'note' => $note,
             ],
+            'fushen_all' => $fushenAll,
             'wangshuai' => $wangshuai,
             'assists' => $assists,
             'dongbian' => $dongbian,
@@ -619,6 +655,14 @@ class ChartFacts
             $lines['取用神'] = [$note, $shiYing['text']];
         } else {
             $lines['取用神'] = [$note, $shiYing['text']];
+        }
+
+        $fushen = $this->allFushen();
+        if ($fushen) {
+            $lines['伏神'] = array_map(
+                fn($f) => $f['position'] . '下伏' . $f['dizhi'] . $f['wuxing'] . $f['liuqin'],
+                $fushen
+            );
         }
 
         $lines['辨旺衰'] = array_merge($ws['items'] ?: ['用神信息不足，旺衰待定'], ["综合评分：{$ws['score']}，判为「{$ws['level']}」"]);

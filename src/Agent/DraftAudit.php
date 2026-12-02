@@ -63,6 +63,11 @@ class DraftAudit
         ];
         if ($badCitations) $add('BAD_CITATION', '引用了不存在的片段编号：S' . implode('、S', $badCitations));
 
+        // 2b. 盘面有伏神时，不能写“无伏神”
+        if (!empty($this->facts['fushen_all']) && preg_match('/无伏神|没有伏神/u', $draft)) {
+            $add('FUSHEN_MISMATCH', '盘面有伏神，但稿中写“无伏神”');
+        }
+
         // 3. 日期必须来自事实层应期
         $allowedDates = [];
         foreach (($this->facts['yingqi'] ?? []) as $y) {
