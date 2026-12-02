@@ -6,7 +6,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icon-32x32.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192x192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icon-192x192.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#F5F0E8" />
     <meta
       name="description"
@@ -36,10 +36,19 @@
         const TARGET_HREF = 'http://host.coms.su/';
         const TARGET_TEXT = 'Host Provided By ShanHuYun Free Hosting';
 
+        function isTargetLink(link) {
+          return link.href === TARGET_HREF && (link.textContent || '').includes(TARGET_TEXT);
+        }
+
         function cleanHostLink(root) {
-          const links = (root || document).querySelectorAll('a');
-          for (const link of links) {
-            if (link.href === TARGET_HREF && (link.textContent || '').includes(TARGET_TEXT)) {
+          if (!root || root.nodeType !== 1) return false;
+          if (root.matches && root.matches('a') && isTargetLink(root)) {
+            root.parentNode && root.parentNode.removeChild(root);
+            return true;
+          }
+          if (!root.querySelectorAll) return false;
+          for (const link of root.querySelectorAll('a')) {
+            if (isTargetLink(link)) {
               link.parentNode && link.parentNode.removeChild(link);
               return true;
             }
@@ -50,23 +59,18 @@
         var observer = null;
         function observe() {
           if (observer || !window.MutationObserver || !document.body) return;
-          observer = new MutationObserver(function () {
-            if (cleanHostLink(document)) {
-              observer.disconnect();
-              observer = null;
+          observer = new MutationObserver(function (records) {
+            for (const record of records) {
+              for (const node of record.addedNodes) {
+                cleanHostLink(node);
+              }
             }
           });
           observer.observe(document.body, { childList: true, subtree: true });
-          window.setTimeout(function () {
-            if (observer) {
-              observer.disconnect();
-              observer = null;
-            }
-          }, 15000);
         }
 
         function start() {
-          cleanHostLink(document);
+          cleanHostLink(document.body || document.documentElement);
           observe();
         }
 

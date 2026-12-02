@@ -21,8 +21,15 @@ function hasResult(value: unknown): value is DivinationResult {
     && Array.isArray(result.yaos);
 }
 
+function randomIdSuffix(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().slice(0, 8);
+  }
+  return Math.random().toString(36).slice(2, 10);
+}
+
 export function makeHistoryId(question: string, result: DivinationResult): string {
-  return `${result.time}|${result.bengua.name}|${result.biangua.name}|${question}`;
+  return `${result.time}|${result.bengua.name}|${result.biangua.name}|${question}|${randomIdSuffix()}`;
 }
 
 export function readHistory(): HistoryEntry[] {

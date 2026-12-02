@@ -81,7 +81,7 @@ export default function YaoTable({ yaos }: YaoTableProps) {
                 <th
                   key={h}
                   scope="col"
-                  className={`whitespace-nowrap px-2 py-3 text-center text-xs font-semibold text-primary ${
+                  className={`whitespace-nowrap px-1.5 py-3 lg:px-2 text-center text-xs font-semibold text-primary ${
                     index === 0 ? 'sticky left-0 z-20 bg-background' : ''
                   }`}
                 >
@@ -95,24 +95,24 @@ export default function YaoTable({ yaos }: YaoTableProps) {
               const rowBg = yao.isMoving ? 'bg-dong-bg' : i % 2 === 0 ? 'bg-card' : 'bg-background/30';
               return (
                 <tr key={yao.position} className={rowBg}>
-                  <td className={`sticky left-0 z-10 whitespace-nowrap px-2 py-3 text-center font-semibold ${rowBg}`}>
+                  <td className={`sticky left-0 z-10 whitespace-nowrap px-1.5 py-3 lg:px-2 text-center font-semibold ${rowBg}`}>
                     {yao.position}
                   </td>
-                  <td className="px-2 py-3 text-center">
+                  <td className="px-1.5 py-3 lg:px-2 text-center">
                     {yao.shiYing === '--' ? <span className="text-text-muted">--</span> : (
                       <Badge text={yao.shiYing} variant={yao.shiYing === '世' ? 'shi' : 'ying'} />
                     )}
                   </td>
-                  <td className="px-2 py-3 text-center">
+                  <td className="px-1.5 py-3 lg:px-2 text-center">
                     <Badge text={yao.isMoving ? '变' : '静'} variant={yao.isMoving ? 'dong' : 'jing'} />
                   </td>
-                  <td className="px-2 py-3 text-center text-lg font-semibold">{yao.symbol}</td>
-                  <td className={`px-2 py-3 text-center ${yao.isMoving ? 'font-semibold' : 'font-medium'}`}>{yao.animal}</td>
-                  <td className="px-2 py-3 text-center font-medium">{yao.dizhi}</td>
-                  <td className="px-2 py-3 text-center font-medium">{yao.wuxing}</td>
-                  <td className="px-2 py-3 text-center font-medium">{yao.liuqin}</td>
-                  <td className="whitespace-nowrap px-2 py-3 text-center font-medium">{yao.shiErGong}</td>
-                  <td className={`px-2 py-3 text-center ${
+                  <td className="px-1.5 py-3 lg:px-2 text-center text-lg font-semibold">{yao.symbol}</td>
+                  <td className={`px-1.5 py-3 lg:px-2 text-center ${yao.isMoving ? 'font-semibold' : 'font-medium'}`}>{yao.animal}</td>
+                  <td className="px-1.5 py-3 lg:px-2 text-center font-medium">{yao.dizhi}</td>
+                  <td className="px-1.5 py-3 lg:px-2 text-center font-medium">{yao.wuxing}</td>
+                  <td className="px-1.5 py-3 lg:px-2 text-center font-medium">{yao.liuqin}</td>
+                  <td className="whitespace-nowrap px-1.5 py-3 lg:px-2 text-center font-medium">{yao.shiErGong}</td>
+                  <td className={`px-1.5 py-3 lg:px-2 text-center ${
                     yao.fushen === '--' ? 'font-medium text-text-muted' : 'font-semibold text-primary'
                   }`}>
                     {yao.fushen}

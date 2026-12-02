@@ -48,7 +48,7 @@ export default function Dialog({ open, title, onClose, children, footer }: Dialo
           <Icon name="close" size={18} />
         </button>
       </div>
-      <div className="max-h-[65vh] overflow-y-auto px-4 py-4 text-sm leading-7 text-text-secondary sm:px-5">
+      <div className="max-h-[65vh] overflow-y-auto px-4 py-4 pb-6 text-sm leading-7 text-text-secondary sm:px-5 sm:pb-7">
         {children}
       </div>
       {footer && <div className="border-t border-border px-4 py-3 sm:px-5">{footer}</div>}
