@@ -141,6 +141,10 @@ class SessionStore
         if ($id <= 0 || !is_file($this->file($id))) {
             return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
         }
+        // maxRequests <= 0 表示该维度不限（与 Quota 的 0 = 不限 语义一致）
+        if ($maxRequests <= 0) {
+            return ['ok' => true, 'requests' => 0];
+        }
         $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         $data = Storage::updateJson($this->file($id), function (array $d) use ($maxRequests, &$result): array {
             if (!$d) {
@@ -169,6 +173,10 @@ class SessionStore
     {
         if ($id <= 0 || !is_file($this->file($id))) {
             return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+        }
+        // maxCalls <= 0 表示该维度不限
+        if ($maxCalls <= 0) {
+            return ['ok' => true, 'tool_calls' => 0];
         }
         $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         $data = Storage::updateJson($this->file($id), function (array $d) use ($maxCalls, &$result): array {

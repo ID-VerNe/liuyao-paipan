@@ -134,6 +134,9 @@ ok($store->consumeRequest($quotaSession['id'], 2)['ok'] === true, '第 1 次请�
 ok($store->consumeRequest($quotaSession['id'], 2)['ok'] === true, '第 2 次请求通过');
 eq('QUOTA_EXCEEDED', $store->consumeRequest($quotaSession['id'], 2)['error'] ?? '', '第 3 次被配额拒绝');
 eq(2, (int)($store->read($quotaSession['id'])['requests'] ?? 0), '被拒的请求不计数');
+// 0 = 不限：会话请求上限同理，不能把 0 当成“每次必超”
+ok($store->consumeRequest($quotaSession['id'], 0)['ok'] === true, '会话请求上限 0 = 不限');
+ok($store->consumeToolCall($quotaSession['id'], 0)['ok'] === true, '会话工具上限 0 = 不限');
 
 // 引用记录
 ok($store->hasRef($session['id'], 12) === false, '未授权引用为 false');
