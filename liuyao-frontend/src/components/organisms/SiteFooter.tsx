@@ -7,7 +7,7 @@ const LINK_CLASS = 'inline-flex min-h-11 items-center justify-center rounded-ful
 
 export default function SiteFooter({ onPrivacy, onAbout }: SiteFooterProps) {
   return (
-    <footer className="mt-10 border-t border-border/70 bg-background">
+    <footer className="mt-10 border-t border-border/70 bg-background pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto max-w-[960px] space-y-3 px-4 py-6 text-center sm:py-8">
         <p className="font-headline text-sm font-black tracking-wide text-primary">六爻排盘</p>
         <p className="text-xs leading-6 text-text-secondary">

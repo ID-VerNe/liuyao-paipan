@@ -30,11 +30,18 @@ export interface AgentRunState {
 }
 
 /** 把用户对暂停追问的答复写回原 case，再由 runAgent(resume) 继续。 */
-export function addUserAnswer(state: AgentRunState, answer: string, category?: string): void {
+export function addUserAnswer(
+  state: AgentRunState,
+  answer: string,
+  category?: string,
+  appendToQuestion = true,
+): void {
   const text = answer.trim();
   if (!text) return;
   state.messages.push({ role: 'user', content: `用户补充：${text}` });
-  state.agentCase.question = `${state.agentCase.question}\n补充：${text}`.trim();
+  if (appendToQuestion) {
+    state.agentCase.question = `${state.agentCase.question}\n补充：${text}`.trim();
+  }
   if (category?.trim()) state.agentCase.category = category.trim();
 }
 
