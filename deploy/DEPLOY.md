@@ -102,11 +102,11 @@ https://你的域名/agent.php           -> 404
 GET  /api.php                     -> 返回一张排盘 JSON
 GET  /api.php?action=session      -> 返回会话令牌（token / expires_at）
 GET  /tools.php?action=stats      -> 带 X-Liuyao-Token：chunks / terms / books 三个计数
-GET  /llm.php?action=health       -> model / reasoning_effort / hasKey=true
+GET  /llm.php?action=health       -> {"ok":true,"data":{"hasKey":true}}（只回布尔，不回模型名/推理档位/网关地址）
 POST /llm.php                     -> 带令牌 + 一次最小 messages 请求，确认网关可达
 ```
 
-`/llm.php?action=health` 不应返回 `api_key`；`hasKey` 只能是布尔值。`/tools.php` 与 `/llm.php` 的所有请求都要带 `X-Liuyao-Token`（前端会自动换取并带上）。
+`/llm.php?action=health` 只返回 `hasKey` 这一个布尔字段：不回 `api_key`，也不回 `model` / `reasoning_effort` / `base_url`（这三项属于服务端配置，对外只会扩大指纹）。`/tools.php` 与 `/llm.php` 的所有请求都要带 `X-Liuyao-Token`（前端会自动换取并带上）。三个入口都不再回 `X-Powered-By`（该头会暴露 PHP 版本）。
 
 如果 `health` 返回 `hasKey=false`，优先检查配置文件位置和 PHP 进程是否有读权限。
 

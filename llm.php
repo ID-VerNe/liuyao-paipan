@@ -3,7 +3,7 @@
 /**
  * 服务端 LLM 代理入口
  *
- * GET  ?action=health  返回模型配置状态（不返回 Key / base_url）
+ * GET  ?action=health  只返回 { hasKey: bool }（不回模型名 / base_url / 推理档位）
  * POST { messages, tools?, tool_choice? }
  *
  * 认证：X-Liuyao-Token（由 /api.php?action=session 签发），服务端校验 HMAC 签名、
@@ -28,6 +28,7 @@ use LiuYao\Agent\LlmProxy;
 use LiuYao\Security\LlmRequestValidator;
 use LiuYao\Security\RequestGuard;
 
+header_remove('X-Powered-By');
 header('Cache-Control: no-cache');
 header('X-Content-Type-Options: nosniff');
 
@@ -61,9 +62,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
     $action = $_GET['action'] ?? '';
     header('Content-Type: application/json; charset=utf-8');
     if ($action === 'health') {
-        $meta = $proxy->meta();
-        unset($meta['base_url']);
-        echo json_encode(['ok' => true, 'data' => $meta], JSON_UNESCAPED_UNICODE);
+        // 只暴露“服务端是否配了 key”，模型名 / 推理档位 / 网关地址一律不对外
+        echo json_encode(['ok' => true, 'data' => ['hasKey' => $proxy->hasKey()]], JSON_UNESCAPED_UNICODE);
         exit;
     }
     echo json_encode(['ok' => false, 'error' => 'UNKNOWN_ACTION'], JSON_UNESCAPED_UNICODE);
