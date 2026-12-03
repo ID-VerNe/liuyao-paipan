@@ -167,6 +167,77 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
 - **注意日预算默认是 0（关闭）**：不配置就等于本地没有日消费上限，必须靠网关侧日预算兜底（`SECURITY-CHECKLIST.md` C 段）。想开本地这层，建议起始值 `LIUYAO_MAX_TOKENS_PER_IP_DAY=2000000`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY=2000000`（单次完整解卦约 2~7 万 token，这个值约合几十次；按实际频次调，不是代码下限）。
 - `llm.php` 的 `set_time_limit(240)` 在共享主机上可能被面板限制；如果单次请求被 30/60 秒切断，需要把面板的超时时间调高。
 
+### 7.1 真实客户端 IP（`LIUYAO_TRUSTED_PROXIES`）
+
+所有"按 IP"的限额（签发、请求、工具、令牌的 IP 绑定）都以**真实客户端 IP** 为键。线上是 openresty → Apache 两层，PHP 看到的 `REMOTE_ADDR` 是前置代理的地址（通常 `127.0.0.1`）。这里有两种**后果完全不同**的失败，别混为一谈：
+
+| 代理的配置 | 客户端伪造 `X-Real-IP` 会怎样 | 后果 |
+|---|---|---|
+| 两个头都按模板覆盖 | 伪造值被覆盖掉 | 正常 |
+| 只覆盖 `X-Real-IP` | 伪造的 `X-Real-IP` 被覆盖，`ip` 仍正确；但任何访客发一个**不可信且矛盾**的 `X-Forwarded-For: 9.9.9.9` 就能逼出 `conflict` | 没人伪造时正常；有人伪造即退化成全站单桶 |
+| 只覆盖 `X-Forwarded-For` | 伪造的 `X-Real-IP` 与 XFF 右端对不上 → `conflict` | 退化成**全站单桶**（`source=conflict`，可观测） |
+| **两个头都没覆盖（最容易犯）** | 伪造值原样透传，单头即被采信 | **每个访客都能自选 IP**，按 IP 限额与令牌绑定一起被绕过 |
+| 不传任何头，客户端也没伪造 | — | 退化成全站单桶（`source=remote`） |
+
+第四行是重点：**nginx 默认把客户端自带的请求头原样转发给上游**。所以"没写 `proxy_set_header X-Real-IP`"不是"没有头"，而是"客户端想写什么就是什么"。这种形态的后果是"谁都能自选 IP"，而且不可观测——攻击者拿到的是一个看起来完全合法、还是他自己挑的 IP。
+
+> 关于第二、三行：代码会让两个头互相校验，但**这条兜底只在至少覆盖了一个头时才成立**。一行 `proxy_set_header` 都不写时，两个头都是客户端透传的，客户端只发一个就会被采信，互校根本不触发。别把"有互校"当成"可以不配"。
+
+代码侧只决定"信谁"，另一半在主机配置：
+
+| 层 | 配置 |
+|---|---|
+| nginx / openresty | 转发到 Apache 的 `location` 里写 `proxy_set_header X-Real-IP $remote_addr;` **和** `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`（`deploy/nginx-security-headers.conf` 末尾有可粘贴的完整块，端口按实际改） |
+| Apache | 一般**不用**开 `mod_remoteip`：让 PHP 侧用 `ClientIp` 统一解析，两套机制同时改写 `REMOTE_ADDR` 反而互相打架。面板强制启用时见下面的注 |
+| PHP（本仓库） | `LIUYAO_TRUSTED_PROXIES`：逗号分隔的 IP/CIDR，默认 `127.0.0.1,::1`（只信回环）。设成空串表示谁都不信 |
+
+**代码不无条件相信 `X-Real-IP` / `X-Forwarded-For`**：这两个头客户端可以自己写。只有 `REMOTE_ADDR` 落在可信列表里才看代理头，否则一律用 `REMOTE_ADDR`；`X-Forwarded-For` 从右往左取第一个不可信的跳（左边是客户端能伪造的部分）。
+
+**再加一层互校**：既然"可信代理"不等于"代理配对了"，那就让两个头互相校验——**都在却指向不同 IP 时，两个都不用**，退回 `REMOTE_ADDR` 并标 `source=conflict`。
+
+三个必须知道的性质（否则会误判、甚至误配）：
+
+- **只写一行和一行都不写，是两种方向不同的事故**。一行都不写 = **完全绕过**（谁都能自选 IP，攻击者可以无限用）；只写一行 = **可被打瘫**（任何访客发一个不可信且矛盾的头就能把全站压进同一个桶，他一个 IP 就能把请求桶 `60/小时` 或工具桶 `60/分钟` 吃光，正常用户全 429）。所以别把它们排序，直接照模板写两行。
+- **多级代理只有"内层直接面对客户端"的写法才成立**。`proxy_set_header X-Real-IP $remote_addr;` 里的 `$remote_addr` 是**这一层 TCP 对端**的地址：中间还有一跳时，内层写进去的是**那一跳的地址**，而 `$proxy_add_x_forwarded_for` 追加的右端也是同一个地址，两者恒等。于是：
+  - 该地址**在** `LIUYAO_TRUSTED_PROXIES` 里（同机两级就是这种）→ XFF 右端被跳过、取到真实客户端 ≠ `X-Real-IP` → 判 `conflict`；
+  - 该地址**不在**里（异机内网/公网反代）→ 两个头都等于中间跳地址 → **不报错**，`source=real_ip`、`ip` 是那个中间跳，所有人塌缩成同一个桶，**只能靠 `?action=ip` 看出来**。
+
+  有中间跳时，内层**只转发外层已经写好的值**，不要重新取 `$remote_addr`：
+
+  ```nginx
+  # 内层（最靠近后端的那一跳）
+  proxy_set_header X-Real-IP         $http_x_real_ip;          # 转发，不是覆盖
+  proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+  ```
+
+  并把中间跳的地址加进 `LIUYAO_TRUSTED_PROXIES`（否则 XFF 从右往左会在它那里停住）。
+- **"`ip` 是公网地址就说明通了"这条只能当粗判**。如果中间跳自己是公网 IP（云负载均衡、反代集群），塌缩后 `ip` 恰好也是公网地址，会被误判为正常。**可靠的做法是拿两种出口对比**：手机热点和家宽各请求一次 `/tools.php?action=ip`，两次的 `ip` 必须不一样，且都等于各自的真实出口 IP。
+
+**怎么验证配好没有**——一次请求就能看出来：
+
+```text
+GET /tools.php?action=ip        （需要 X-Liuyao-Token）
+{"ok":true,"data":{"ip":"198.51.100.7","source":"real_ip","remote":"127.0.0.1","remote_trusted":true}}
+```
+
+先看 `ip`，再看 `source`：
+
+- `ip` 是一个**不像内网/回环的公网地址** → **大概**通了（单跳代理下成立）。中间还有一跳代理时这条会误判，见上面第三条性质，用"两种出口对比"确认；
+- `ip` 是 `127.0.0.1` / `10.x` / `192.168.x` 且 `remote_trusted=true` → 代理没把真实 IP 传下来，所有按 IP 的限额正在全站共享一个桶；
+- `source=conflict` → 两个头对不上：要么有一层没按模板覆盖，要么中间还有一跳可信代理没加进 `LIUYAO_TRUSTED_PROXIES`。这种情况已经退回 `REMOTE_ADDR`（不放行），但也没有区分度，**应当纳入监控**——持续出现 `conflict` 就说明配置错了；
+- `source=fallback` → 头传了但值不合法（或整条链都是可信代理），已退回 `REMOTE_ADDR`；
+- `remote_trusted=false` → `LIUYAO_TRUSTED_PROXIES` 没把代理地址算进去（比如代理在内网另一台机器上）。
+
+三种少见但要认得的形态：
+
+- **双栈**：如果 `REMOTE_ADDR` 呈成 `::ffff:127.0.0.1` 这种 IPv4-mapped 形式，它**不匹配**默认的 `127.0.0.1`，会被当成不可信 → 静默退化成单桶。`?action=ip` 会显示 `remote_trusted=false`，此时把 `::ffff:127.0.0.1` 显式加进 `LIUYAO_TRUSTED_PROXIES`。
+- **刚上线时旧会话会全部失效**：令牌绑的是 IP，一旦 `ip` 从 `127.0.0.1` 变成真实客户端，所有已签发的 token 会以 `TOKEN_IP_MISMATCH` 被拒。重签即可（前端会自动换），但要知道这不是故障。
+- **`remote` 会原样回显代理地址**（通常是 `127.0.0.1`），这是有意为之，否则运维没法判断代理在哪一层。
+
+> 如果面板强制开了 `mod_remoteip`：配 `RemoteIPHeader X-Forwarded-For` + `RemoteIPInternalProxy 127.0.0.1`（语义与 `ClientIp` 一致，都是取最右侧不可信跳），**不要**用 `RemoteIPHeader X-Real-IP`——那等于直接采信一个可以被客户端写满的单值头。开了之后 `REMOTE_ADDR` 已经是真实客户端，`ClientIp` 会自然退回 `REMOTE_ADDR`，此时 `source=remote` 但 `ip` 是公网地址，属于正常；也**不要**再把代理地址塞进 `LIUYAO_TRUSTED_PROXIES`。
+
+这个端点仍要令牌 + 每分钟限流，不是开放探测口；它只回"服务端看到的你自己"。
+
 ## 8. 已排除的旧文件
 
 部署包**不包含**旧单轮 `agent.php`。新前端只使用 `/api.php`（会话令牌 + 排盘）、`tools.php`（Agent 工具）、`llm.php`（模型调用）；前端代码里也没有任何地方再引用 `agent.php?action=plan`（原来的 `useInterpret.ts` 及其 Vite 代理均已删除）。

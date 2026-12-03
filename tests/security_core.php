@@ -16,6 +16,7 @@ use LiuYao\Agent\ChartTool;
 use LiuYao\Agent\LlmProxy;
 use LiuYao\Agent\PublicToolException;
 use LiuYao\Agent\ToolService;
+use LiuYao\Security\ClientIp;
 use LiuYao\Security\LlmRequestValidator;
 use LiuYao\Security\Quota;
 use LiuYao\Security\RequestGuard;
@@ -636,7 +637,142 @@ eq('', $arrayContent['content'], 'content 为分段数组时丢掉，不把 "Arr
 eq('', $numContent['content'], 'content 为数字时丢掉');
 eq(null, $warned, 'content 非字符串时不产生 PHP notice（Array to string conversion）');
 
-// ---------------------------------------------------------------- Done
+// ---------------------------------------------------------------- ClientIp 真实 IP 收口
+echo "[ClientIp]\n";
+$trustedLoopback = '127.0.0.1,::1';
+
+// 默认只信回环：公网来源即便带了 X-Real-IP 也必须被无视，否则等于给每个人一个换 IP 按钮
+$spoof = ClientIp::from(['REMOTE_ADDR' => '203.0.113.9', 'HTTP_X_REAL_IP' => '198.51.100.7'], $trustedLoopback);
+eq('203.0.113.9', $spoof['ip'], '非可信来源伪造 X-Real-IP 无效');
+eq('remote', $spoof['source'], '非可信来源的 source 是 remote');
+
+$spoof2 = ClientIp::from(['REMOTE_ADDR' => '203.0.113.9', 'HTTP_X_FORWARDED_FOR' => '1.1.1.1'], $trustedLoopback);
+eq('203.0.113.9', $spoof2['ip'], '非可信来源伪造 X-Forwarded-For 同样无效');
+
+// 可信代理（回环）给的头才采用
+$viaProxy = ClientIp::from(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_REAL_IP' => '198.51.100.7'], $trustedLoopback);
+eq('198.51.100.7', $viaProxy['ip'], '可信代理下采用 X-Real-IP');
+eq('real_ip', $viaProxy['source'], 'source 标成 real_ip');
+eq('2001:db8::1', ClientIp::from(['REMOTE_ADDR' => '::1', 'HTTP_X_REAL_IP' => '2001:db8::1'], $trustedLoopback)['ip'], 'IPv6 回环同样识别');
+
+// XFF 是累积链：从右往左第一个不可信的才是客户端
+$chain = ClientIp::from(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_FOR' => '6.6.6.6, 198.51.100.7, 10.1.1.1'], $trustedLoopback);
+eq('10.1.1.1', $chain['ip'], 'XFF 取最右侧不可信跳');
+eq('x_forwarded_for', $chain['source'], 'source 标成 x_forwarded_for');
+$chain2 = ClientIp::from(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_FOR' => '6.6.6.6, 198.51.100.7, 10.1.1.1'], '127.0.0.1,10.0.0.0/8');
+eq('198.51.100.7', $chain2['ip'], '把 10/8 也算可信后继续往左走');
+$allTrusted = ClientIp::from(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_FOR' => '127.0.0.2'], $trustedLoopback . ',127.0.0.2');
+eq('fallback', $allTrusted['source'], '整条链都可信时标成 fallback（说明代理没给出真实 IP）');
+
+// 垃圾值不许进限额的键里
+$junk = ClientIp::from(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_REAL_IP' => 'not-an-ip'], $trustedLoopback);
+eq('127.0.0.1', $junk['ip'], '非法 X-Real-IP 退回 REMOTE_ADDR');
+eq('', ClientIp::clean('1.2.3.4:65535 oops'), 'clean 拒绝带尾巴的垃圾');
+eq('1.2.3.4', ClientIp::clean('1.2.3.4:8080'), 'clean 去掉 IPv4 端口');
+eq('2001:db8::2', ClientIp::clean('[2001:db8::2]:443'), 'clean 去掉 IPv6 方括号与端口');
+eq('unknown', ClientIp::from([], $trustedLoopback)['ip'], '没有 REMOTE_ADDR 时给 unknown 而不是空串');
+
+// 配置为"谁都不信"
+eq('127.0.0.1', ClientIp::from(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_REAL_IP' => '198.51.100.7'], '')['ip'], '可信列表为空时连回环都不信');
+ok(ClientIp::inCidr('192.168.1.7', '192.168.0.0/16'), 'CIDR 命中');
+ok(!ClientIp::inCidr('192.169.1.7', '192.168.0.0/16'), 'CIDR 不命中');
+ok(ClientIp::inCidr('10.1.2.3', '10.0.0.0/8'), '/8 命中');
+ok(!ClientIp::inCidr('10.1.2.3', '10.0.0.0/33'), '非法前缀 fail-closed');
+ok(!ClientIp::inCidr('10.1.2.3', 'nonsense/8'), '非法子网 fail-closed');
+ok(ClientIp::inCidr('2001:db8::5', '2001:db8::/32'), 'IPv6 CIDR 命中');
+
+// 非字节边界最容易写错（掩码要 `0xFF << (8 - rest)`），这里逐段钉住
+ok(ClientIp::inCidr('10.15.255.255', '10.0.0.0/12'), '/12 命中（跨字节掩码）');
+ok(!ClientIp::inCidr('10.16.0.0', '10.0.0.0/12'), '/12 不命中（10.15 之后越界）');
+ok(ClientIp::inCidr('192.168.1.128', '192.168.1.128/25'), '/25 下界命中');
+ok(ClientIp::inCidr('192.168.1.254', '192.168.1.128/25'), '/25 段内命中');
+ok(!ClientIp::inCidr('192.168.1.127', '192.168.1.128/25'), '/25 上界外不命中');
+ok(ClientIp::inCidr('1.2.3.4', '0.0.0.0/0'), '/0 全匹配');
+ok(ClientIp::inCidr('1.2.3.4', '1.2.3.4/32'), '/32 精确命中');
+ok(!ClientIp::inCidr('1.2.3.5', '1.2.3.4/32'), '/32 邻地址不命中');
+ok(!ClientIp::inCidr('1.2.3.4', '1.2.3.0'), '缺前缀 fail-closed');
+ok(!ClientIp::inCidr('1.2.3.4', '::/0'), 'IPv4 不会被 IPv6 /0 匹配（长度不等直接 false）');
+ok(!ClientIp::inCidr('2001:db8::1', '0.0.0.0/0'), 'IPv6 不会被 IPv4 /0 匹配');
+
+// IPv4-mapped IPv6 与 IPv4 是不同的键：默认列表匹配不上时只会退化成单桶
+// （不会放行），但运维要能从 remote_trusted=false 看出来，所以这里把行为钉住。
+ok(!ClientIp::isTrusted('::ffff:127.0.0.1', $trustedLoopback), 'IPv4-mapped 回环不匹配默认可信列表');
+
+// 两个头互相校验：一致就采用，矛盾就谁都不信
+$agree = ClientIp::from([
+    'REMOTE_ADDR' => '127.0.0.1',
+    'HTTP_X_REAL_IP' => '198.51.100.7',
+    'HTTP_X_FORWARDED_FOR' => '198.51.100.7',
+], $trustedLoopback);
+eq('198.51.100.7', $agree['ip'], '两个头一致时采用');
+eq('real_ip', $agree['source'], '一致时 source 仍是 real_ip');
+
+$conflict = ClientIp::from([
+    'REMOTE_ADDR' => '127.0.0.1',
+    'HTTP_X_REAL_IP' => '203.0.113.9',
+    'HTTP_X_FORWARDED_FOR' => '198.51.100.7',
+], $trustedLoopback);
+eq('127.0.0.1', $conflict['ip'], '两个头矛盾时退回 REMOTE_ADDR（宁可退成单桶，也不采信伪造值）');
+eq('conflict', $conflict['source'], '矛盾时 source 标成 conflict，运维能看出来');
+
+// 客户端在 XFF 左侧塞伪造前缀，真实值在最右
+$spoofPrefix = ClientIp::from([
+    'REMOTE_ADDR' => '127.0.0.1',
+    'HTTP_X_FORWARDED_FOR' => '1.2.3.4, 198.51.100.7',
+], $trustedLoopback);
+eq('198.51.100.7', $spoofPrefix['ip'], 'XFF 左侧伪造前缀不影响结果');
+
+// 下面三条钉的是 DEPLOY.md 7.1 那张失败模式表，防止文档与行为再次漂移。
+// 只覆盖 X-Real-IP、客户端也没发 XFF：正常，不该判矛盾。
+$onlyReal = ClientIp::from(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_REAL_IP' => '198.51.100.7'], $trustedLoopback);
+eq('real_ip', $onlyReal['source'], '只覆盖 X-Real-IP 且没有 XFF 时正常工作');
+
+// 只覆盖 X-Real-IP、客户端发了矛盾但**可信**的 XFF：XFF 那跳被当可信跳过，不触发矛盾。
+// 这条很容易写错成"发任何矛盾 XFF 都能打瘫全站"——实际要求那个值不可信。
+$trustedXff = ClientIp::from([
+    'REMOTE_ADDR' => '127.0.0.1',
+    'HTTP_X_REAL_IP' => '198.51.100.7',
+    'HTTP_X_FORWARDED_FOR' => '127.0.0.1',
+], $trustedLoopback);
+eq('real_ip', $trustedXff['source'], 'XFF 只含可信跳时不会触发矛盾（伪造值必须不可信才生效）');
+eq('198.51.100.7', $trustedXff['ip'], '此时仍按 X-Real-IP 取到真实客户端');
+
+// 多级代理：DEPLOY.md 7.1 第三条性质说的就是这个分工，两条都要钉住，
+// 否则"每层都写就会 conflict"这种想当然的说法会再次混进文档。
+// (a) 中间跳在可信列表里（同机两级）：两个头都是中间跳地址，但 XFF 最右跳被跳过，
+//     取到真实客户端 ≠ X-Real-IP → conflict。
+$multiSame = ClientIp::from([
+    'REMOTE_ADDR' => '127.0.0.1',
+    'HTTP_X_REAL_IP' => '127.0.0.1',
+    'HTTP_X_FORWARDED_FOR' => '198.51.100.9, 127.0.0.1',
+], $trustedLoopback);
+eq('conflict', $multiSame['source'], '同机两级、每层都写 -> conflict（中间跳在可信列表里）');
+
+// (b) 中间跳不在可信列表里（异机反代）：两个头都等于中间跳地址 → **不报错**，
+//     只是所有人塌缩成中间跳这一个桶。这正是"文档不能承诺 conflict"的原因。
+$multiRemote = ClientIp::from([
+    'REMOTE_ADDR' => '127.0.0.1',
+    'HTTP_X_REAL_IP' => '10.0.0.2',
+    'HTTP_X_FORWARDED_FOR' => '198.51.100.9, 10.0.0.2',
+], $trustedLoopback);
+eq('real_ip', $multiRemote['source'], '异机中间跳、每层都写 -> 不报错（source 仍是 real_ip）');
+eq('10.0.0.2', $multiRemote['ip'], '此时 ip 是中间跳地址（单桶），只能靠 ?action=ip 看出来');
+
+// 会话 IP 绑定必须跟着真实 IP 走：反代后面若仍然绑 REMOTE_ADDR，
+// 所有用户都是同一个"IP"，绑定等于没有
+$ipGuard = new RequestGuard(
+    new TokenService('clientip-secret', 1800),
+    new SessionStore($secRoot . '/clientip-sessions', 1800),
+    new Quota($secRoot . '/clientip-quota', ['mint_hour_ip' => 100])
+);
+$viaA = ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_REAL_IP' => '198.51.100.7', 'HTTP_USER_AGENT' => 'UA-IP'];
+$issuedViaProxy = $ipGuard->issue($viaA);
+ok(($issuedViaProxy['ok'] ?? false) === true, '通过可信代理签发成功');
+$sameIp = ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_REAL_IP' => '198.51.100.7', 'HTTP_USER_AGENT' => 'UA-IP', 'HTTP_X_LIUYAO_TOKEN' => (string)$issuedViaProxy['token']];
+ok(($ipGuard->authenticate($sameIp)['ok'] ?? false) === true, '同一真实 IP 重放可认证');
+$otherIp = $sameIp;
+$otherIp['HTTP_X_REAL_IP'] = '198.51.100.8';
+eq('TOKEN_IP_MISMATCH', $ipGuard->authenticate($otherIp)['error'] ?? '', '换真实 IP 重放被拒（绑定的是真实 IP 而非代理地址）');
 echo "========================================\n";
 echo "  通过: {$pass}\n";
 echo "  失败: {$fail}\n";

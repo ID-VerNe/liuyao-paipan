@@ -127,3 +127,14 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
    - 已经做到的：首页 meta CSP（`script-src 'self'`，能挡住宿主机注入的 `<script>`；注入的广告 `<a>`/`<div>` 由 `/host-cleanup.js` 删）；
    - **仍然敞着**：任意站点可以 iframe 嵌入本站（点击劫持），`http://` 首跳可被中间人降级；
    - 要关闭必须在前置代理加 `X-Frame-Options` + `HSTS` + `frame-ancestors`，模板在 `deploy/nginx-security-headers.conf`。**主机不给改 nginx 就是做不到**，这条应当作为"已知敞口"记录在案，而不是在安全检查里打勾。
+10. **真实客户端 IP 代码侧已收口，但主机侧还得自己配**：所有"按 IP"的键（签发、请求、工具、令牌的 IP 绑定）现在都走 `src/Security/ClientIp.php`：只有 `REMOTE_ADDR` 落在 `LIUYAO_TRUSTED_PROXIES`（默认 `127.0.0.1,::1`）里才采用代理给的头，`X-Forwarded-For` 从右往左取第一个不可信的跳，非法值一律退回 `REMOTE_ADDR`；两个头都有却指向不同 IP 时两个都不用、退成 `source=conflict`。
+    **代码只能"用对头"，不能"让头出现"**，而这事的失败模式有四种，后果差别很大：
+    - **代理不传任何头**：`REMOTE_ADDR` 是回环，所有按 IP 的限额塌缩成一个**全站单桶**（#46 描述的场景），`source=remote`；
+    - **只覆盖 `X-Real-IP`**：没人伪造时 `ip` 是对的；但任何访客发一个**不可信且矛盾**的 `X-Forwarded-For: 9.9.9.9` 就能逼出 `conflict` → 全站退化成单桶；
+    - **只覆盖 `X-Forwarded-For`**：伪造的 `X-Real-IP` 与 XFF 右端对不上 → `conflict` → 单桶（这一种是"一伪造就坏"，不伪造也正常）；
+    - **两个头都没覆盖（最容易犯）**：nginx 默认把客户端自带的请求头原样透传给上游，于是客户端自己写的那个头被采信——**每个访客都能自选 IP**，按 IP 限额与 IP 绑定同时被绕过。这种情况不可观测（攻击者拿到的是一个看起来完全合法、由他自己挑的 IP）。
+    **注意互校的前提**：两个头互相校验只在"至少覆盖了一个头"时才成立。一行 `proxy_set_header` 都不写时，两个头都是客户端透传的，客户端只发一个就会被采信，互校根本不触发——所以别把"有互校"当成"可以不配"。
+    **只写一行和一行都不写是两种方向不同的事故**：前者是"可被单个 IP 打瘫"（他能把请求桶 `60/小时` 或工具桶 `60/分钟` 吃光，自己也被关在同一个桶里），后者是"完全绕过"（谁都能自选 IP，可以无限用）。不排序，直接照模板写两行：`proxy_set_header X-Real-IP $remote_addr;` + `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`，写在转发到 Apache 的那个 `location` 里。
+    **中间还有一跳代理时**，`$remote_addr` 是那一跳的地址而不是客户端，内层只能**转发**外层写好的值（`proxy_set_header X-Real-IP $http_x_real_ip;`），并把中间跳地址加进 `LIUYAO_TRUSTED_PROXIES`。每层都写 `$remote_addr` 时，两个头会变成同一个中间跳地址：该地址在可信列表里 → `conflict`（同机两级就是这种）；不在里面 → **不报错**，只是所有人塌缩成"中间跳"一个桶（`source=real_ip`）。详见 `deploy/DEPLOY.md` 7.1。
+    **怎么确认配好了**：`GET /tools.php?action=ip`（要带令牌），**先看 `ip`**——不像内网/回环的公网地址在单跳代理下就算通；`ip` 仍是 `127.0.0.1` 且 `remote_trusted=true` 说明代理没传头；`source=conflict` 说明两个头对不上（已退回 `REMOTE_ADDR`，不放行但没区分度，应纳入监控）；`remote_trusted=false` 说明信任列表没把代理地址算进去（含 `REMOTE_ADDR` 呈成 `::ffff:127.0.0.1` 的双栈形态）。有中间跳代理时"看 ip 是不是公网"会误判，**可靠做法是拿两种出口对比**（手机热点 vs 家宽，两次 `ip` 必须不同且各等于自己的真实出口）。`source` 共五种取值，含义见 `deploy/DEPLOY.md` 7.1。
+    **不要为了"让它动"就把 `LIUYAO_TRUSTED_PROXIES` 设成 `0.0.0.0/0`**：那等于相信任何客户端自己写的 `X-Real-IP`，洞与"两个头都没覆盖"是同一个（`X-Real-IP` 单值即采信），只是细节不完全等价——把整条 XFF 链都当可信会让伪造 XFF 失效，伪造 `X-Real-IP` 仍然生效。总之比单桶糟得多。

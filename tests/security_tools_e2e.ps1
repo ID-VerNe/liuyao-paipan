@@ -57,6 +57,8 @@ function StartApp([int]$port, [string]$siteDir, [hashtable]$limits) {
     Remove-Item Env:LIUYAO_MAX_TOOL_PAYLOAD_BYTES -ErrorAction SilentlyContinue
     Remove-Item Env:LIUYAO_MAX_KB_CHARS_PER_SESSION -ErrorAction SilentlyContinue
     Remove-Item Env:LIUYAO_MAX_KB_READS_PER_SESSION -ErrorAction SilentlyContinue
+    # 不显式清掉，上一个站点的信任列表会漏到下一个站点，IP 断言就测串了
+    Remove-Item Env:LIUYAO_TRUSTED_PROXIES -ErrorAction SilentlyContinue
     foreach ($key in $limits.Keys) {
         Set-Item -Path "env:$key" -Value ([string]$limits[$key])
     }
@@ -80,16 +82,17 @@ function WaitReady([string]$base) {
     throw "服务未就绪：$base"
 }
 
-function GetToken([string]$base) {
-    $r = Invoke-WebRequest -Uri "$base/api.php?action=session" -SkipHttpErrorCheck -TimeoutSec 10
+function GetToken([string]$base, [hashtable]$extraHeaders = @{}) {
+    $r = Invoke-WebRequest -Uri "$base/api.php?action=session" -Headers $extraHeaders -SkipHttpErrorCheck -TimeoutSec 10
     if ($r.StatusCode -ne 200) { throw "session 签发失败：HTTP $($r.StatusCode)" }
     $json = $r.Content | ConvertFrom-Json
     if (-not $json.data.token) { throw 'session 响应缺少 token' }
     return [string]$json.data.token
 }
 
-function CallApi([string]$base, [string]$method, [string]$path, [string]$tok, $payload) {
+function CallApi([string]$base, [string]$method, [string]$path, [string]$tok, $payload, [hashtable]$extraHeaders = @{}) {
     $headers = @{}
+    if ($extraHeaders) { foreach ($k in $extraHeaders.Keys) { $headers[$k] = $extraHeaders[$k] } }
     if ($tok) { $headers['X-Liuyao-Token'] = $tok }
     $params = @{
         Uri                = "$base$path"
@@ -306,6 +309,51 @@ try {
     $b3 = CallApi $baseG 'POST' '/tools.php' $tokG2 @{ tool = 'read_reference'; args = @{ id = 1 } }
     Check 'id 别名前 2 次展开成功' ($b1.Json.ok -eq $true -and $b2.Json.ok -eq $true)
     Check 'id 别名第 3 次同样被次数闸拦住' ([string]$b3.Json.error -eq 'REFERENCE_BUDGET')
+
+    Write-Output '=== 客户端 IP（server H：默认只信回环）==='
+    StartApp 18108 $site @{}
+    $baseH = 'http://127.0.0.1:18108'
+    WaitReady $baseH
+    $tokH = GetToken $baseH
+
+    $r = CallApi $baseH 'GET' '/tools.php?action=ip' $tokH $null
+    Check '没有代理头时 source=remote' ([string]$r.Json.data.source -eq 'remote')
+    Check '没有代理头时 ip=REMOTE_ADDR' ([string]$r.Json.data.ip -eq '127.0.0.1')
+    Check '回环来源被认作可信代理' ($r.Json.data.remote_trusted -eq $true)
+
+    # 令牌绑的是真实 IP，所以"通过代理访问"必须用同一个 X-Real-IP 签发，
+    # 否则第一次替换 IP 就被 TOKEN_IP_MISMATCH 拒掉（这本身也证明绑定生效）
+    $tokH2 = GetToken $baseH @{ 'X-Real-IP' = '198.51.100.7' }
+    $r = CallApi $baseH 'GET' '/tools.php?action=ip' $tokH2 $null @{ 'X-Real-IP' = '198.51.100.7' }
+    Check '可信代理给的 X-Real-IP 被采用' ([string]$r.Json.data.source -eq 'real_ip')
+    Check 'ip 取到真实客户端' ([string]$r.Json.data.ip -eq '198.51.100.7')
+
+    $r = CallApi $baseH 'GET' '/tools.php?action=ip' $tokH2 $null
+    Check '同一令牌换个真实 IP 就被拒' ([string]$r.Json.error -eq 'TOKEN_IP_MISMATCH')
+
+    $r = CallApi $baseH 'GET' '/tools.php?action=ip' $tokH $null @{ 'X-Real-IP' = 'not-an-ip' }
+    Check '非法 X-Real-IP 被无视' ([string]$r.Json.data.source -eq 'fallback' -and [string]$r.Json.data.ip -eq '127.0.0.1')
+
+    # 两个头互相校验：一致就采用，矛盾就谁都不信（退回 REMOTE_ADDR）
+    $both = @{ 'X-Real-IP' = '198.51.100.9'; 'X-Forwarded-For' = '198.51.100.9' }
+    $tokH3 = GetToken $baseH $both
+    $r = CallApi $baseH 'GET' '/tools.php?action=ip' $tokH3 $null $both
+    Check '两个头一致时 source=real_ip' ([string]$r.Json.data.source -eq 'real_ip')
+    Check '两个头一致时取到真实客户端' ([string]$r.Json.data.ip -eq '198.51.100.9')
+
+    $r = CallApi $baseH 'GET' '/tools.php?action=ip' $tokH $null @{ 'X-Real-IP' = '203.0.113.9'; 'X-Forwarded-For' = '198.51.100.10' }
+    Check '两个头对不上时标 conflict' ([string]$r.Json.data.source -eq 'conflict')
+    Check 'conflict 时退回 REMOTE_ADDR' ([string]$r.Json.data.ip -eq '127.0.0.1')
+
+    Write-Output '=== 客户端 IP（server I：显式不信任任何代理）==='
+    StartApp 18109 $site @{ LIUYAO_TRUSTED_PROXIES = '' }
+    $baseI = 'http://127.0.0.1:18109'
+    WaitReady $baseI
+    $tokI = GetToken $baseI
+    $r = CallApi $baseI 'GET' '/tools.php?action=ip' $tokI $null @{ 'X-Real-IP' = '198.51.100.7' }
+    Check '可信列表为空时连回环都不信' ([string]$r.Json.data.source -eq 'remote')
+    Check '此时 ip 仍是 REMOTE_ADDR' ([string]$r.Json.data.ip -eq '127.0.0.1')
+    Check 'remote_trusted=false 能让运维看出没配' ($r.Json.data.remote_trusted -eq $false)
 } finally {
     foreach ($p in $procs) {
         if ($p -and -not $p.HasExited) {
