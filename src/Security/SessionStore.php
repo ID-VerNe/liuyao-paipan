@@ -195,6 +195,93 @@ class SessionStore
         return $data === null ? ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'] : $result;
     }
 
+    /**
+     * 本会话已消耗的引文字符数。
+     *
+     * search_references 的 snippet 与 read_reference 的正文都算在内——这两条是同一个出口，
+     * 分开算等于给绕过留一条腿。
+     */
+    public function kbChars(int $id): int
+    {
+        $data = $this->read($id);
+        return (int)($data['kb_chars'] ?? 0);
+    }
+
+    /**
+     * 在同一把锁里判额度并累加引文字符数。
+     *
+     * 为什么不是"分派前读快照、分派后再累加"：两个并发请求会各自看到 used=0，
+     * 各记一笔，超发量随并发度线性放大（评审用两个并发请求实测出 1.42×）。
+     * 判断和自增必须在 `updateJson` 的同一临界区里，超限就**不累加**并回
+     * REFERENCE_BUDGET——与 /llm.php 的 reserve → settle 同款。
+     *
+     * `$max <= 0` 表示不限，但仍然记账（排查用量时有用）。
+     *
+     * Corrupt 会话文件用 failOnCorrupt 挡掉：不能把坏文件重写成 `{}`，
+     * 那等于顺手清掉 refs / tool_calls，下一次 touch 直接 401。
+     *
+     * @return array{ok: bool, kb_chars?: int, error?: string}
+     */
+    public function consumeKbChars(int $id, int $chars, int $max): array
+    {
+        if ($id <= 0 || !is_file($this->file($id))) {
+            return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+        }
+        if ($chars <= 0) {
+            return ['ok' => true, 'kb_chars' => $this->kbChars($id)];
+        }
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        $data = Storage::updateJson($this->file($id), function (array $d) use ($chars, $max, &$result): array {
+            if (!$d) {
+                $result = ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+                return $d;
+            }
+            $used = (int)($d['kb_chars'] ?? 0);
+            if ($max > 0 && $used + $chars > $max) {
+                $result = ['ok' => false, 'error' => 'REFERENCE_BUDGET', 'kb_chars' => $used];
+                return $d;
+            }
+            $d['kb_chars'] = $used + $chars;
+            $result = ['ok' => true, 'kb_chars' => $d['kb_chars']];
+            return $d;
+        }, true);
+        return $data === null ? ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'] : $result;
+    }
+
+    /**
+     * 会话内原文展开次数 +1；超过上限返回 REFERENCE_BUDGET（不计数）。
+     *
+     * 与 tool_calls 分开：240 次工具调用里可能有一大半是排盘/取数，不该拿来当展开额度；
+     * 单块正文只有几百字，靠次数磨也能把书搬走，所以次数闸和字符闸都要有。
+     *
+     * @return array{ok: bool, kb_reads?: int, error?: string}
+     */
+    public function consumeKbRead(int $id, int $maxReads): array
+    {
+        if ($id <= 0 || !is_file($this->file($id))) {
+            return ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+        }
+        // maxReads <= 0 表示该维度不限
+        if ($maxReads <= 0) {
+            return ['ok' => true, 'kb_reads' => 0];
+        }
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        $data = Storage::updateJson($this->file($id), function (array $d) use ($maxReads, &$result): array {
+            if (!$d) {
+                $result = ['ok' => false, 'error' => 'SESSION_NOT_FOUND'];
+                return $d;
+            }
+            if ((int)($d['kb_reads'] ?? 0) >= $maxReads) {
+                $result = ['ok' => false, 'error' => 'REFERENCE_BUDGET'];
+                return $d;
+            }
+            $d['kb_reads'] = (int)($d['kb_reads'] ?? 0) + 1;
+            $result = ['ok' => true, 'kb_reads' => $d['kb_reads']];
+            return $d;
+        }, true);
+        return $data === null ? ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'] : $result;
+    }
+
     /** 记录本会话被允许展开的 chunk id（由 search_references 返回） */
     public function addRef(int $id, int $chunkId): void
     {

@@ -126,7 +126,11 @@ LLM 决定下一步
 
 `/api.php` 是唯一免令牌的写入口，限额也在这里：每 IP 每分钟 `LIUYAO_MAX_API_REQ_PER_MIN_IP`（默认 120）次，超限回 429 `RATE_LIMITED` + `Retry-After: 60`。排盘与令牌签发各用一个桶（签发不会被排盘挤掉），两桶同一额度；新建会话另受 `LIUYAO_MAX_MINT_PER_HOUR_IP` 约束，那一层的 429 不带 `Retry-After`。`POST` 请求体上限 `LIUYAO_MAX_API_PAYLOAD_BYTES`（默认 8KB），超限回 413 `PAYLOAD_TOO_LARGE`；只接受 `application/json`，其余回 415 `UNSUPPORTED_MEDIA_TYPE`。默认值是按“正常起卦一次几百字节、一分钟撑死几十次”定的；`0` 只对**每分钟请求数**表示不限，请求体上限没有“不限”档（设 0 会按 1 字节处理）。
 
-`POST /tools.php` 与 `GET /tools.php?action=stats` 都需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。`read_reference` 只能展开本会话 `search_references` 检索到过的片段，其余返回 `REFERENCE_FORBIDDEN`；`stats` 只回 `chunks/terms/books` 三个计数。工具失败分两类：已登记的“可公开异常”（`NO_CHART`、`INVALID_COINS`、`KB_NOT_BUILT`、`BAD_SECTION`、`BAD_REFERENCE`、`REFERENCE_FORBIDDEN`、`REFERENCE_NOT_FOUND`）会带安全文案、`retryable` 和 `suggested`，模型可据此纠正；未登记的异常统一 `TOOL_FAILED` + 通用文案，细节只进服务端日志。限额：`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）、`LIUYAO_MAX_TOOL_PAYLOAD_BYTES`（默认 2MB）。
+`POST /tools.php` 与 `GET /tools.php?action=stats` 都需要 `X-Liuyao-Token`（`GET /api.php?action=session` 签发）。`read_reference` 只能展开本会话 `search_references` 检索到过的片段，其余返回 `REFERENCE_FORBIDDEN`；`stats` 只回 `chunks/terms/books` 三个计数。工具失败分两类：已登记的“可公开异常”（`NO_CHART`、`INVALID_COINS`、`KB_NOT_BUILT`、`BAD_SECTION`、`BAD_REFERENCE`、`REFERENCE_FORBIDDEN`、`REFERENCE_NOT_FOUND`、`REFERENCE_BUDGET`）会带安全文案、`retryable` 和 `suggested`，模型可据此纠正；未登记的异常统一 `TOOL_FAILED` + 通用文案，细节只进服务端日志。限额：`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）、`LIUYAO_MAX_TOOL_PAYLOAD_BYTES`（默认 2MB）。
+
+知识库取证另有两个**按会话**的额度，治的是“按词遍历整本参考书”这种批量导出：`LIUYAO_MAX_KB_CHARS_PER_SESSION`（默认 40000 字符）、`LIUYAO_MAX_KB_READS_PER_SESSION`（默认 40 次原文展开）。字符额度用尽后 `search_references` 仍返回命中清单（`id`/`book`/`section`/`score`）但不再带正文、也不再登记可展开的 ref，`read_reference` 直接回 `REFERENCE_BUDGET`；超额的那一笔**一分都不记**，不是“先给再截断”。两项设 `0` 表示该维度不限。`search_references` 的显式 `terms` 只认词表内的术语，一次最多 3 个，被丢弃的词进 `warnings`。
+
+注意这两个额度是**按会话**算的：`GET /api.php?action=session` 重签一个新会话，额度就从 0 开始，而签发限额默认 30 次/小时/IP，等于同一 IP 一小时内约可拿到 120 万字（全库正文约 180 万字）。要按人封顶得再加一层 per-IP 日额度，见 `deploy/SECURITY-CHECKLIST.md` 的残余风险第 8 条。
 
 | 工具 | 作用 |
 |---|---|

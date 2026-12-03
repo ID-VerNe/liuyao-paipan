@@ -58,6 +58,22 @@ function tools_error(int $status, string $error, string $message = ''): void
     tools_reply($status, $payload);
 }
 
+/**
+ * 额度用尽统一走 200 信封：这不是服务端故障，模型要据此换成"基于已有原文作答"。
+ * 三个调用点（字符额度用尽 / 次数用尽 / 最后一笔超额）用同一份文案，避免口径分叉。
+ */
+function tools_budget_denied(string $detail): void
+{
+    $deny = PublicToolException::referenceBudget($detail);
+    tools_reply(200, [
+        'ok' => false,
+        'error' => $deny->errorCode,
+        'message' => $deny->safeMessage,
+        'retryable' => $deny->retryable,
+        'suggested' => $deny->suggested,
+    ]);
+}
+
 header_remove('X-Powered-By');
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-cache');
@@ -152,22 +168,96 @@ try {
     $args = is_array($body['args'] ?? null) ? $body['args'] : [];
     $case = is_array($body['case'] ?? null) ? $body['case'] : [];
 
-    // 6) 分发。read_reference 只放行本会话检索到过的片段
+    // 6) 知识库取证的两个 session 级额度。
+    //    字符额度：这里读的快照只用于"已经用尽"的快速判断，真正的判断 + 记账在
+    //    consumeKbChars 的锁里（先读快照、分派后再累加会超发，评审实测到 1.42×）。
+    //    次数额度：必须在分派**之前**扣，超限就不读正文、也不占字符。
+    $kbCharsMax = (int)($limits['kb_chars_session'] ?? 40000);
+    $kbReadsMax = (int)($limits['kb_reads_session'] ?? 40);
+    $kbCharsUsed = $sessions->kbChars($sid);
+    $kbExhausted = $kbCharsMax > 0 && $kbCharsUsed >= $kbCharsMax;
+
+    if ($tool === 'read_reference') {
+        // 字符额度已经用尽就不再放行正文：否则 search 侧掐了、read 侧还开着，
+        // 之前记下的 refs 照样能把书搬走。
+        if ($kbExhausted) {
+            tools_budget_denied('kb chars per session exhausted');
+        }
+        // 只有"本会话确实检索到过这个片段"才扣次数：模型传错 id 不该白烧一次额度，
+        // 而这种请求本来也拿不到正文（dispatch 里回 REFERENCE_FORBIDDEN）。
+        // id 的解析走 ToolService::referenceId()——两边各写一份就会漂（`id` 这个历史
+        // 别名漏在闸外面，次数就直接失效了）。
+        $chunkId = ToolService::referenceId($args);
+        if ($chunkId > 0 && $sessions->hasRef($sid, $chunkId)) {
+            $readQuota = $sessions->consumeKbRead($sid, $kbReadsMax);
+            if (!$readQuota['ok']) {
+                if ((string)($readQuota['error'] ?? '') !== 'REFERENCE_BUDGET') {
+                    tools_error(503, 'STORAGE_UNAVAILABLE', '限额服务暂不可用，请稍后再试');
+                }
+                tools_budget_denied('kb reads per session exceeded');
+            }
+        }
+    }
+
+    // 7) 分发。read_reference 只放行本会话检索到过的片段
     $service = new ToolService($case, null, function (int $chunkId) use ($sessions, $sid): bool {
         return $sessions->hasRef($sid, $chunkId);
     });
     $result = $service->dispatch($tool, $args);
 
-    // 7) search_references 返回的片段记进会话，供 read_reference 展开
+    // 8) 引文记账。这是"按词遍历整本书"的唯一出口，所以两根闸都设在这里：
+    //    - 额度不够：只回命中清单（id/book/section/score），不回正文，并且**不记 refs**
+    //      —— 没有 refs，后面的 read_reference 自然落到 REFERENCE_FORBIDDEN，
+    //      不需要为"预算"单独开一条能读到正文的路径。
+    //    - 额度够：先记账、再记 refs；记账失败必须 fail-closed，否则磁盘打嗝就等于额度失效。
     if ($tool === 'search_references' && !empty($result['ok'])) {
-        foreach ((array)($result['data']['snippets'] ?? []) as $snippet) {
-            if (is_array($snippet) && isset($snippet['id'])) {
-                $sessions->addRef($sid, (int)$snippet['id']);
+        $snippets = (array)($result['data']['snippets'] ?? []);
+        $chars = 0;
+        foreach ($snippets as $snippet) {
+            if (is_array($snippet)) {
+                $chars += mb_strlen((string)($snippet['text'] ?? ''), 'UTF-8');
+            }
+        }
+        $budget = $kbExhausted
+            ? ['ok' => false, 'error' => 'REFERENCE_BUDGET']
+            : $sessions->consumeKbChars($sid, $chars, $kbCharsMax);
+        if (!$budget['ok']) {
+            if ((string)($budget['error'] ?? '') !== 'REFERENCE_BUDGET') {
+                tools_error(503, 'STORAGE_UNAVAILABLE', '限额服务暂不可用，请稍后再试');
+            }
+            foreach ($snippets as $i => $snippet) {
+                // 只摘掉正文，保留 id/book/section/score 让模型知道"命中了什么"；
+                // 删的是子数组里的键，外层仍是 0..n-1，序列化后还是 JSON 数组。
+                if (is_array($snippet)) {
+                    unset($result['data']['snippets'][$i]['text']);
+                }
+            }
+            $result['warnings'] = array_merge((array)($result['warnings'] ?? []), [
+                '本会话的原文引用额度已用尽：以下只列命中清单，不再返回正文',
+            ]);
+            $result['next'] = ['lookup_rule'];
+        } else {
+            foreach ($snippets as $snippet) {
+                if (is_array($snippet) && isset($snippet['id'])) {
+                    $sessions->addRef($sid, (int)$snippet['id']);
+                }
             }
         }
     }
+    if ($tool === 'read_reference' && !empty($result['ok'])) {
+        $chars = mb_strlen((string)($result['data']['reference']['text'] ?? ''), 'UTF-8');
+        $budget = $sessions->consumeKbChars($sid, $chars, $kbCharsMax);
+        if (!$budget['ok']) {
+            if ((string)($budget['error'] ?? '') !== 'REFERENCE_BUDGET') {
+                tools_error(503, 'STORAGE_UNAVAILABLE', '限额服务暂不可用，请稍后再试');
+            }
+            // 正文已经取出来了，但额度覆盖不了这一笔——不能回给模型，
+            // 否则"最后一笔"永远超额，额度只是个大概。
+            tools_budget_denied('kb chars per session exhausted');
+        }
+    }
 
-    // 8) 工具层的“参数非法”（如非法爻值）按 400 回，属于请求契约问题；
+    // 9) 工具层的“参数非法”（如非法爻值）按 400 回，属于请求契约问题；
     //    其余工具失败（NO_CHART / REFERENCE_FORBIDDEN 等）仍是 200 信封，交给模型自我纠正
     $status = 200;
     if (empty($result['ok']) && (string)($result['error'] ?? '') === 'INVALID_COINS') {

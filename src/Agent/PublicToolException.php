@@ -24,6 +24,7 @@ final class PublicToolException extends \RuntimeException
         'BAD_REFERENCE'     => ['需要 chunk_id 才能展开原文', false, ['search_references']],
         'REFERENCE_FORBIDDEN' => ['该片段不在本会话的检索结果内，请先检索', false, ['search_references']],
         'REFERENCE_NOT_FOUND' => ['没有这个片段，请先检索', false, ['search_references']],
+        'REFERENCE_BUDGET'  => ['本会话的原文引用额度已用尽，请基于已取到的原文作答', false, ['lookup_rule']],
     ];
 
     public readonly string $errorCode;
@@ -56,6 +57,11 @@ final class PublicToolException extends \RuntimeException
     public static function invalidCoins(string $detail = ''): self
     {
         return new self('INVALID_COINS', $detail);
+    }
+
+    public static function referenceBudget(string $detail = ''): self
+    {
+        return new self('REFERENCE_BUDGET', $detail);
     }
 
     public static function kbNotBuilt(string $detail = ''): self
