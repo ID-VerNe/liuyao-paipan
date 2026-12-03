@@ -82,7 +82,19 @@ return [
 - 关闭目录列表；
 - 拒绝直接访问 `certs/`、`kb/`、`src/`、`skills/`、`tests/`、`tools/`、`data/`、`liuyao-frontend/`、`.git/`、`.plan/`；
 - 拒绝直接访问任何 `agent-config*`（含 `.php`、`.bak`、`.old` 等变体）、所有 `*.md` 与旧入口 `agent.php`（含 `agent.old.php` 之类改名副本）；
-- 加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`，并 `Header always unset X-Powered-By`（入口代码已 `header_remove`，这里再兜一层）。
+- 加 `Referrer-Policy`、`X-Frame-Options`，并 `Header always unset X-Powered-By`（入口代码已 `header_remove`，这里再兜一层）。`X-Content-Type-Options` **刻意不在这里设**：三个入口都已 `header()` 过 nosniff，这里再设一条就是 `nosniff, nosniff`（#45 实测）；`setifempty` 也救不了，带 `always` 时它查的是 `err_headers_out` 表，而 PHP 写的是 `headers_out` 表。
+
+**这套 `.htaccess` 只管得到 PHP**。线上是 openresty → Apache 两层：首页 HTML 和 `/assets/*` 由前置 nginx 直接返回，请求根本不进 Apache，所以 `.htaccess` 里的头对它们无效（实测：`/` 一条安全头都没有，`/api.php` 有 —— 见 issue #45）。所以安全头要分三层补齐：
+
+| 层 | 覆盖什么 | 在哪配 |
+|---|---|---|
+| `.htaccess` / PHP `header()` | `/api.php`、`/tools.php`、`/llm.php` | 本仓库，已生效 |
+| 首页 meta CSP | `script-src` / `style-src` / `connect-src` / `object-src` / `base-uri` / `form-action` | `liuyao-frontend/src/lib/csp.ts`，**build 时**由 `vite.config.ts` 注入到 `dist/index.html` |
+| 前置代理响应头 | `X-Frame-Options`、`Strict-Transport-Security`、`frame-ancestors` | `deploy/nginx-security-headers.conf`，需要主机面板/代理权限 |
+
+meta CSP 有两个天生的限制，别指望它顶上：`frame-ancestors` 经 meta 下发会被浏览器**忽略**（所以 `csp.ts` 里刻意不写），`Strict-Transport-Security` 也只能靠响应头。防点击劫持和防首跳降级都必须在前置代理层做——如果主机不给你改 nginx，这两项就是做不到，不要写成"已加固"。
+
+自检：`pwsh -File tests/security_headers_live.ps1`（默认打线上域名）。它区分硬失败（我们能控制的：首页有没有 CSP、有没有内联脚本、nosniff 是不是重复了两条）和提示（需要代理权限的：XFO/HSTS）；如果被宿主机 WAF 的挑战页拦住，会以退出码 **2** 明说"没验到"，而不是报假失败。
 
 包内 `index.php` 只做 `302 -> /index.html`，用于兼容仍然优先执行 `index.php` 的旧主机。
 

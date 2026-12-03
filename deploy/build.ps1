@@ -72,6 +72,20 @@ foreach ($kbDerived in @('kb\meta.json', 'kb\offsets.json')) {
 if (-not (Test-Path (Join-Path $outDir 'data\gua.json'))) { throw 'data/gua.json 未打入' }
 if (-not (Test-Path (Join-Path $outDir 'index.html'))) { throw 'index.html 未打入' }
 if (-not (Test-Path (Join-Path $outDir 'index.php'))) { throw 'index.php 跳转未打入' }
+if (-not (Test-Path (Join-Path $outDir 'host-cleanup.js'))) { throw 'host-cleanup.js 未打入（首页清理宿主机广告的脚本）' }
+
+# 6a) 首页安全头：CSP 是 build 时注入的，产物里没有就等于线上没有（issue #45）。
+#     这两条在 CI 里测不到（dist/ 不入库、CI 不打包），所以只能在这里兜住。
+$deployHtml = Get-Content -LiteralPath (Join-Path $outDir 'index.html') -Raw
+if ($deployHtml -notmatch 'http-equiv="Content-Security-Policy"') {
+    throw 'index.html 缺 CSP meta：vite.config.ts 的 injectCsp 插件没生效？重新 pnpm build'
+}
+# 口径与 tests/security_headers_live.ps1 保持一致：结构化数据（ld+json）和注释里的
+# <script> 都不算"内联可执行脚本"，否则将来加 SEO 标记会线上 PASS、打包却 throw。
+$htmlNoComments = [regex]::Replace($deployHtml, '(?s)<!--.*?-->', '')
+if ($htmlNoComments -match '<script(?![^>]*\bsrc=)(?![^>]*application/ld\+json)[^>]*>') {
+    throw 'index.html 里有内联 <script>：会被 script-src ''self'' 挡掉，挪到 public/ 下的独立文件'
+}
 
 # 6b) 包里绝不能有配置文件与任何疑似密钥
 & pwsh -NoProfile -File (Join-Path $Root 'tools\verify-package.ps1') -Path $outDir

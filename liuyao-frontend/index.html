@@ -36,55 +36,6 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <script type="text/javascript">
-      (function () {
-        const TARGET_HREF = 'http://host.coms.su/';
-        const TARGET_TEXT = 'Host Provided By ShanHuYun Free Hosting';
-
-        function isTargetLink(link) {
-          return link.href === TARGET_HREF && (link.textContent || '').includes(TARGET_TEXT);
-        }
-
-        function cleanHostLink(root) {
-          if (!root || root.nodeType !== 1) return false;
-          if (root.matches && root.matches('a') && isTargetLink(root)) {
-            root.parentNode && root.parentNode.removeChild(root);
-            return true;
-          }
-          if (!root.querySelectorAll) return false;
-          for (const link of root.querySelectorAll('a')) {
-            if (isTargetLink(link)) {
-              link.parentNode && link.parentNode.removeChild(link);
-              return true;
-            }
-          }
-          return false;
-        }
-
-        var observer = null;
-        function observe() {
-          if (observer || !window.MutationObserver || !document.body) return;
-          observer = new MutationObserver(function (records) {
-            for (const record of records) {
-              for (const node of record.addedNodes) {
-                cleanHostLink(node);
-              }
-            }
-          });
-          observer.observe(document.body, { childList: true, subtree: true });
-        }
-
-        function start() {
-          cleanHostLink(document.body || document.documentElement);
-          observe();
-        }
-
-        if (document.readyState === 'loading') {
-          document.addEventListener('DOMContentLoaded', start, { once: true });
-        } else {
-          start();
-        }
-      })();
-    </script>
+    <script src="/host-cleanup.js"></script>
   </body>
 </html>

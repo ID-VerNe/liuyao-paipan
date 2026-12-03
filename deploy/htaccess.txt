@@ -34,7 +34,13 @@ DirectoryIndex index.html
 <IfModule mod_headers.c>
   # PHP 版本属于指纹信息：入口代码里已 header_remove，这里再兜一层（覆盖 SAPI / 模块差异）
   Header always unset X-Powered-By
-  Header always set X-Content-Type-Options "nosniff"
+  # X-Content-Type-Options 刻意不在这里设：三个入口（api/tools/llm）都已
+  # header('X-Content-Type-Options: nosniff')，这里再设一条就会变成
+  # `nosniff, nosniff`（issue #45 实测）。`setifempty` 也救不了——带 `always` 时
+  # 它检查的是 err_headers_out 表，PHP 的 header() 写的是 headers_out 表，两张表分开处理，
+  # 依旧会补出第二条。想两全就必须放弃 always（错误响应上就没这条了），不值得。
+  # 静态文件（首页、/assets/*）由前置 nginx 直出，本来就不经过 Apache；
+  # 换到"纯 Apache 直出静态资源"的环境时，在那边单独加 `Header set X-Content-Type-Options nosniff`。
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set X-Frame-Options "SAMEORIGIN"
 </IfModule>

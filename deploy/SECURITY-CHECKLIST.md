@@ -61,7 +61,8 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
 | 组 | 检查 |
 |---|---|
 | 入口 | `/api.php` 200 + JSON；`?action=session` 200 且带 token |
-| 响应头 | `/api.php`、`/api.php?action=session`、`/llm.php`、`/tools.php` 都**没有** `X-Powered-By` |
+| 响应头 | `/api.php`、`/api.php?action=session`、`/llm.php`、`/tools.php` 都**没有** `X-Powered-By`；`/api.php` 的 `X-Content-Type-Options` **只有一条**（PHP 与 `.htaccess` 都下发的时代出现过 `nosniff, nosniff`） |
+| 首页头 | 首页 HTML 里有 `<meta http-equiv="Content-Security-Policy">`，`script-src 'self'` 不带 `'unsafe-inline'`，且首页**没有内联 `<script>`**（否则会被自己的 CSP 挡掉）；`/host-cleanup.js` 可访问。`X-Frame-Options` / `HSTS` 属前置代理层，缺了不算失败但要在清单里记一笔——`pwsh -File tests/security_headers_live.ps1` 会自动分档，被宿主机 WAF 拦住时退出码 2（明说没验到，不报假失败） |
 | health | `data` 只有 `hasKey` 一个键，值是布尔；不含 `model` / `reasoning_effort` / `base_url` / `PHP/8.x` |
 | tools | `stats` 无令牌 401 `UNAUTHORIZED`；带令牌 200 且 `data` 只有 `chunks,terms,books` |
 | 引用范围 | `read_reference` 传未检索过的 id → 200 信封 + `REFERENCE_FORBIDDEN`，**不带正文** |
@@ -122,3 +123,7 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
    **因此**：“封顶 2%”只在**单会话**意义下成立。要真正按人封顶，需要再加一个 `LIUYAO_MAX_KB_CHARS_PER_IP_DAY` 维度（与 token 日预算同款，默认 0 = 不限），或把 `LIUYAO_MAX_MINT_PER_HOUR_IP` 调小。这两条都还没做，属于已知残余风险，不是已修复。
    **另**：`lookup_rule` 返回的规则正文（`skills/liuyao/*.md`，合计约 8 千字）**不计**这两个额度——它和 180 万字的参考书不同源，且 20 次调用能枚举出的上限只有约 6.7 千字，不构成同类导出面。
    **已知行为（不是 bug）**：字符额度不够覆盖某次 `read_reference` 时，这一次展开会先扣掉一次次数、再被拒，而且这次**不会退**——更准确地说，只要额度还没被"用满"（`used < max`），每一次被拒的 read 都会继续扣，直到次数上限或者字符额度被别的调用填满。要退就得允许"被拒不计次"，那等于给了一个反复试探不花额度的口子；要挪到取到正文之后再扣，闸就从前置变成后置、并发下能多拿一笔。两害相权保留白扣。
+9. **首页的两条头本仓库修不了：点击劫持与首跳降级仍是敞口**。首页 HTML 由宿主机的前置 nginx 直接返回，`.htaccess` 和 PHP 的 `header()` 都够不到；meta 形式又不支持 `frame-ancestors`，`Strict-Transport-Security` 更没有 meta 形式。所以：
+   - 已经做到的：首页 meta CSP（`script-src 'self'`，能挡住宿主机注入的 `<script>`；注入的广告 `<a>`/`<div>` 由 `/host-cleanup.js` 删）；
+   - **仍然敞着**：任意站点可以 iframe 嵌入本站（点击劫持），`http://` 首跳可被中间人降级；
+   - 要关闭必须在前置代理加 `X-Frame-Options` + `HSTS` + `frame-ancestors`，模板在 `deploy/nginx-security-headers.conf`。**主机不给改 nginx 就是做不到**，这条应当作为"已知敞口"记录在案，而不是在安全检查里打勾。
