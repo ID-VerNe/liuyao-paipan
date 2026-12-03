@@ -23,7 +23,7 @@ class ChartTool
     /** @return int[] */
     public static function randomCoins(): array
     {
-        $map = [0 => 6, 1 => 8, 2 => 7, 3 => 9];
+        $map = [0 => 6, 1 => 7, 2 => 8, 3 => 9];
         $coins = [];
         for ($i = 0; $i < 6; $i++) {
             $sum = random_int(0, 1) + random_int(0, 1) + random_int(0, 1);
