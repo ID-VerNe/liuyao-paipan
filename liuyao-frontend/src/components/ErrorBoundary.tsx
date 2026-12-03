@@ -78,7 +78,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
         <h1
           ref={this.titleRef}
           tabIndex={-1}
-          className="mt-4 font-headline text-3xl font-black text-primary outline-none sm:text-4xl"
+          className="mt-4 font-headline text-3xl font-bold text-primary outline-none sm:text-4xl"
         >
           页面暂时出了点问题
         </h1>

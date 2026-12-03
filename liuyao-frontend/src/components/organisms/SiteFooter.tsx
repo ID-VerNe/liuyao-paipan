@@ -9,7 +9,7 @@ export default function SiteFooter({ onPrivacy, onAbout }: SiteFooterProps) {
   return (
     <footer className="mt-10 border-t border-border/70 bg-background pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto max-w-[960px] space-y-3 px-4 py-6 text-center sm:py-8">
-        <p className="font-headline text-sm font-black tracking-wide text-primary">六爻排盘</p>
+        <p className="font-headline text-sm font-bold tracking-wide text-primary">六爻排盘</p>
         <p className="text-xs leading-6 text-text-secondary">
           基于京氏易传与增删卜易纳甲体系 · 传统文化学习与决策参考
         </p>
