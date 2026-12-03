@@ -103,6 +103,29 @@ ok('</html> 后有 HTML 注释 -> 仍不 ok（任何字节都算改动）', $r['
 $r = integrity_check_html('<div>no closing tag</div>');
 ok('没有 </html> -> 不 ok', $r['ok'] === false);
 
+// 线上实际形态：广告塞在 </body> 与 </html> 之间（而不是 </html> 之后）。
+$before = "<!doctype html><html><body>hi</body>\n<div><a href=\"http://host.coms.su/\">Host Provided By ShanHuYun Free Hosting</a></div>\n</html>";
+$r = integrity_check_html($before);
+ok('</body> 与 </html> 之间的注入 -> 不 ok', $r['ok'] === false);
+eq('已知特征优先归因为 marker', 'marker', $r['reason']);
+
+// 未命中已知特征、但 body 与 html 之间多了节点：仍必须报红。
+$unknown = "<!doctype html><html><body>hi</body>\n<div>some ad</div>\n</html>";
+$r = integrity_check_html($unknown);
+ok('未知节点在 body 与 html 之间 -> 不 ok', $r['ok'] === false);
+eq('归因为 between', 'between', $r['reason']);
+ok('错误信息点明位置', str_contains((string)$r['problem'], '之间有第三方内容'));
+
+// 特征在正文里但不在 </body> 之后（例如塞在 body 内部）也要命中。
+$inside = '<!doctype html><html><body><a href="http://host.coms.su/">Host Provided By ShanHuYun Free Hosting</a></body></html>';
+$r = integrity_check_html($inside);
+ok('正文内部命中注入特征 -> 不 ok', $r['ok'] === false);
+eq('归因为 marker', 'marker', $r['reason']);
+
+// 干净页面不能因为新加的 between / marker 检查变成假红。
+$r = integrity_check_html("<!doctype html><html><body>hi</body>\n</html>");
+ok('body 与 html 之间只有空白 -> 仍 ok', $r['ok'] === true);
+
 $r = integrity_check_html(strtoupper($html) . INJECT);
 ok('大写 </HTML> 也能定位', $r['ok'] === false);
 

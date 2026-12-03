@@ -139,17 +139,42 @@ function integrity_check_html(string $body): array
     if ($pos === false) {
         return ['ok' => false, 'problem' => '正文里没有 </html>', 'tail' => integrity_preview($body), 'reason' => 'no_shape'];
     }
+
+    // 已知注入特征可能在正文任意位置（这台主机就把广告塞在 </body> 与 </html> 之间，
+    // 而不是 </html> 之后）。只查尾部会把它判成干净 —— 先全篇扫特征。
+    $marker = integrity_marker($body);
+    if ($marker !== null) {
+        return [
+            'ok' => false,
+            'reason' => 'marker',
+            'problem' => "正文里命中第三方注入特征（{$marker}）",
+            'tail' => integrity_preview(substr($body, max(0, strripos($body, $marker) - 80))),
+        ];
+    }
+
+    // </body> 与 </html> 之间只允许空白。合法页面不会在这里放节点；
+    // 宿主注入的广告、脚本、</noscript> 都会在这里现形。
+    $bodyPos = strripos($body, '</body>');
+    if ($bodyPos !== false && $bodyPos < $pos) {
+        $between = substr($body, $bodyPos + strlen('</body>'), $pos - $bodyPos - strlen('</body>'));
+        if (trim($between) !== '') {
+            return [
+                'ok' => false,
+                'reason' => 'between',
+                'problem' => '</body> 与 </html> 之间有第三方内容',
+                'tail' => integrity_preview($between),
+            ];
+        }
+    }
+
     $tail = substr($body, $pos + strlen('</html>'));
     if (trim($tail) === '') {
         return ['ok' => true, 'reason' => '', 'problem' => null, 'tail' => ''];
     }
-    $marker = integrity_marker($tail);
     return [
         'ok' => false,
         'reason' => 'tail',
-        'problem' => $marker === null
-            ? '</html> 之后还有多余字节'
-            : "</html> 之后被注入第三方内容（命中特征 {$marker}）",
+        'problem' => '</html> 之后还有多余字节',
         'tail' => integrity_preview($tail),
     ];
 }

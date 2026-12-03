@@ -42,7 +42,7 @@ function eq($expected, $actual, string $label): void
 function req(string $url, ?string $body = null, array $headers = [], string $method = 'POST'): array
 {
     $http = [
-        'method' => $body === null ? 'GET' : $method,
+        'method' => $method,
         'ignore_errors' => true,
         'timeout' => 15,
     ];
@@ -223,6 +223,27 @@ try {
     $r = req($a['base'] . '/api.php', json_encode(['coins' => [1, 2, 3]]), ['Content-Type: application/json; charset=utf-8']);
     eq(400, $r['status'], '非法爻值仍是 400（原有契约不变）');
     eq('INVALID_COINS', json_decode($r['body'], true)['error'] ?? '', '非法爻值错误码不变');
+
+    // 畸形 / 非对象 JSON 不能再静默随机起卦：调用方传错格式必须收到 400。
+    $r = req($a['base'] . '/api.php', '{bad json', ['Content-Type: application/json']);
+    eq(400, $r['status'], '畸形 JSON 回 400');
+    eq('BAD_JSON', json_decode($r['body'], true)['error'] ?? '', '畸形 JSON 错误码 BAD_JSON');
+    ok(!isset(json_decode($r['body'], true)['bengua']), '畸形 JSON 不返回盘面');
+
+    $r = req($a['base'] . '/api.php', '[1,2]', ['Content-Type: application/json']);
+    eq(400, $r['status'], '顶层数组回 400');
+    eq('BAD_JSON', json_decode($r['body'], true)['error'] ?? '', '顶层数组错误码 BAD_JSON');
+    ok(!isset(json_decode($r['body'], true)['bengua']), '顶层数组不返回盘面');
+
+    $r = req($a['base'] . '/api.php', 'null', ['Content-Type: application/json']);
+    eq(400, $r['status'], 'JSON null 回 400');
+
+    $r = req($a['base'] . '/api.php', '{}', ['Content-Type: application/json']);
+    eq(200, $r['status'], '空对象仍按省略 coins 处理（兼容）');
+
+    $r = req($a['base'] . '/api.php', null, [], 'PUT');
+    eq(405, $r['status'], 'PUT 回 405');
+    ok((bool)preg_grep('/^allow:\s*GET, POST, OPTIONS$/i', $r['headers']), '405 带完整 Allow');
 
     $r = req($a['base'] . '/api.php?action=session', null, [], 'GET');
     eq(200, $r['status'], 'session 签发仍可用');

@@ -28,14 +28,17 @@
 php tools/response-integrity.php https://你的域名
 ```
 
-判据是**尾部**，不是"能不能解析"：
+判据是**尾部 + 正文特征 + `</body>`/`</html>` 之间**，不是"能不能解析"：
 
 | 端点 | 期望 |
 |---|---|
 | `/api.php` | 首个完整 JSON 之后**只有空白** |
 | `/api.php?action=session` | 同上 |
 | `/tools.php?action=stats` | 同上（401 也是 JSON，照样校验） |
-| `/` | `</html>` 之后**什么都没有** |
+| `/` | `</body>` 与 `</html>` 之间只有空白，`</html>` 之后**什么都没有**，正文不得出现 `host.coms.su` / `Host Provided By` 等特征 |
+
+> 线上实测宿主机把广告塞在 `</body>` 与 `</html>` **之间**，只查 `</html>` 之后会假绿。
+> `tools/response-integrity.php` 现在同时扫正文特征与 `</body>`/`</html>` 之间，仍要以它的退出码为准。
 
 退出码：`0` 干净 / `1` 发现注入或响应被改动 / `2` 没验到（网络不通、CA 没配、被主机 WAF 挑战页拦住）。
 
@@ -58,7 +61,8 @@ $env:LIUYAO_CA_BUNDLE = 'C:\path\to\cacert.pem'
 ### A. 完整性
 
 - [ ] `php tools/response-integrity.php https://新域名` 退出码为 `0`
-- [ ] `/` 的 `</html>` 之后**一个字节都没有**（不是"差不多"，是 0 字节）
+- [ ] `/` 的 `</body>` 与 `</html>` 之间只有空白，`</html>` 之后**一个字节都没有**（不是"差不多"，是 0 字节）
+- [ ] `/` 正文里没有 `host.coms.su` / `Host Provided By` / `ShanHuYun`（注入可能不在尾部）
 - [ ] `/api.php` 的尾部是 `}`，且**严格** `JSON.parse` 成功（不是 `parseJsonLoose`）
 - [ ] `/tools.php`、`/llm.php` 同样验一遍
 - [ ] 连续请求 10 次，字节数**完全一致**（有随机 token 的接口按字段比较，不比总字节）
@@ -66,7 +70,7 @@ $env:LIUYAO_CA_BUNDLE = 'C:\path\to\cacert.pem'
 ### B. 静态资源与缓存
 
 - [ ] `/assets/*` 带 `Content-Type` 正确（`.js` → `text/javascript`，`.css` → `text/css`）
-- [ ] 首页 `Cache-Control` 不是 `no-store`（每次刷新都重新下载整包，体感会明显变慢）
+- [ ] 首页 `Cache-Control` 是 `no-cache`（或 `max-age=0, must-revalidate`），**不能是 30 天 `max-age`**：`index.html` 不是指纹文件名，长缓存会让新部署对老访客不可见；也不能 `no-store`（体感会明显变慢）。`/assets/*` 指纹文件继续长缓存。
 - [ ] `/assets/*` 有 `X-Content-Type-Options: nosniff`（**一条**，不是两条）
 
 ### C. 安全响应头（迁移后要重新确认，新主机不会自动继承）
@@ -81,8 +85,9 @@ $env:LIUYAO_CA_BUNDLE = 'C:\path\to\cacert.pem'
 
 - [ ] `php -v` ≥ 8.2，且装了 `curl`、`mbstring`、`json`
 - [ ] `LIUYAO_SEC_DIR` 在**站点根之外**（`/api.php` 会主动拒绝根内目录）
-- [ ] 真实客户端 IP 通了：`GET /tools.php?action=ip` 的 `ip` 是不像内网的公网地址
-      （三层配法见 `DEPLOY.md` 7.1）
+- [ ] 真实客户端 IP 通了：`GET /tools.php?action=ip` 的 `ip` 是真实出口；再带
+      `X-Forwarded-For: 5.6.7.8` 请求一次，`ip` **必须仍然是真实出口**、不能变成 `5.6.7.8`。
+      如果跟着变，说明主机在采信客户端 XFF，按 IP 的配额与令牌绑定全部失效（三层配法见 `DEPLOY.md` 7.1）
 - [ ] `/api.php` 与 `/tools.php` 的 429 真的会触发（临时把限额调小验一次）
 - [ ] `/llm.php` 能连通网关（`GET /llm.php?action=health` 回 `hasKey:true`，再实跑一次解卦）
 

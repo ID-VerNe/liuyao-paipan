@@ -57,6 +57,13 @@ if ($method === 'OPTIONS') {
     exit;
 }
 
+// 只声明 GET（随机/签发）、POST（指定爻值）、OPTIONS（预检）。
+// 其余方法以前会落到 GET 分支返回随机盘，调用方看不出自己用错了方法。
+if (!in_array($method, ['GET', 'POST'], true)) {
+    header('Allow: GET, POST, OPTIONS');
+    api_error(405, 'METHOD_NOT_ALLOWED');
+}
+
 try {
     $quota = new Quota();
     $limits = $quota->limits();
@@ -117,7 +124,21 @@ try {
         if (strlen($raw) > $maxBytes) {
             api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
         }
-        $input = json_decode($raw ?: '{}', true) ?: [];
+        // 空 body 仍按“未提供 coins”处理（等价于 {}），保持兼容；
+        // 非空 body 必须是 JSON object：畸形 JSON、数组、标量、null 一律 400。
+        // 以前用 `json_decode(...) ?: []` 会把解析失败吞成空数组，静默随机起卦。
+        if (trim($raw) === '') {
+            $input = [];
+        } else {
+            $trimmed = ltrim($raw);
+            $decoded = json_decode($raw, true);
+            if ($trimmed === '' || $trimmed[0] !== '{'
+                || json_last_error() !== JSON_ERROR_NONE
+                || !is_array($decoded)) {
+                api_error(400, 'BAD_JSON', '请求体必须是 JSON 对象');
+            }
+            $input = $decoded;
+        }
     }
 
     // coins 省略 / "random" / 空数组 => 随机起卦；给了但格式不对 => 输入校验失败（400），
