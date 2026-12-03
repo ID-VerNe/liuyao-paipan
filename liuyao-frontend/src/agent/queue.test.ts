@@ -40,12 +40,17 @@ describe('LLM 排队轮询', () => {
 
     const queued: number[] = [];
     const promise = callLlm(messages, undefined, (waited) => queued.push(waited));
-    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(2500);
+    // 只给 8 秒：Retry-After=2s（+≤1s 抖动），两次重试足够；
+    // 若哪天把等待改回固定 5 秒或忽略 Retry-After，这里推到 8 秒时 calls 还停在 2。
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(2000);
 
     const message = await promise;
     expect(message.content).toBe('好的');
     expect(calls).toBe(3);
     expect(queued.length).toBe(2);
+    // 第二次等待必须≈Retry-After（2 秒）+ 抖动，不是 MIN/MAX 夹出来的别的值
+    expect(queued[1]).toBeGreaterThanOrEqual(2000);
+    expect(queued[1]).toBeLessThanOrEqual(3000);
   });
 
   it('同 IP 已有解卦在进行（CONCURRENCY_LIMITED）不排队，直接报错', async () => {

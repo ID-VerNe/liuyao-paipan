@@ -90,37 +90,12 @@ $sid = (int)$auth['sid'];
 $ip = ClientIp::ip($_SERVER);
 $limits = $guard->quota()->limits();
 
-// 2) 会话内请求配额
-$sessionQuota = $guard->sessions()->consumeRequest($sid, (int)($limits['req_session'] ?? 40));
-if (!$sessionQuota['ok']) {
-    $error = (string)($sessionQuota['error'] ?? 'QUOTA_EXCEEDED');
-    llm_reply_error($error === 'STORAGE_UNAVAILABLE' ? 503 : 429, $error, '当前会话请求次数已达上限');
-}
-
-// 3) 每 IP 小时请求配额（换令牌也绕不开）
-$ipQuota = $guard->quota()->consumeRequestIp($ip);
-if (!$ipQuota['ok']) {
-    $error = (string)($ipQuota['error'] ?? 'RATE_LIMITED');
-    llm_reply_error($error === 'STORAGE_UNAVAILABLE' ? 503 : 429, $error, '请求过于频繁，请稍后再试');
-}
-
-// 4) 请求体校验
-$raw = file_get_contents('php://input');
-$body = json_decode($raw ?: '{}', true);
-if (!is_array($body)) {
-    llm_reply_error(400, 'BAD_REQUEST', '请求体不是合法 JSON');
-}
-
-$validator = new LlmRequestValidator($limits);
-$valid = $validator->validate($body);
-if (!$valid['ok']) {
-    llm_reply_error(400, (string)($valid['error'] ?? 'BAD_REQUEST'), (string)($valid['message'] ?? ''));
-}
-
-// 5) 并发槽位：限"同时在跑几个上游请求"。
+// 2) 并发槽位：限"同时在跑几个上游请求"。
 //    只限次数挡不住长请求——set_time_limit(240) 下一个请求就能占住一个 worker，
 //    十来个并发就把 php-fpm 池吃光，连 /api.php 排盘都会跟着无响应（issue #41）。
-//    放在预算预留之前：抢不到槽就直接退出，不必再退预算。
+//    **必须放在请求次数配额之前**：满员时返回 SERVER_BUSY，客户端会按 Retry-After
+//    轮询重试，每次重试都会走到这里；如果配额先扣，一次排队（默认 5s 一次、最多 300s）
+//    就能把 session 配额（40）和 IP 小时配额（60）耗光，用户排到一半变成 QUOTA_EXCEEDED（#74 评审）。
 $concIp = (int)($limits['llm_conc_ip'] ?? 1);
 $concGlobal = (int)($limits['llm_conc_global'] ?? 3);
 $slotTtl = max(30, (int)($limits['llm_slot_ttl'] ?? 300));
@@ -134,6 +109,8 @@ $releaseSlots = static function () use (&$heldSlots, $guard): void {
 };
 // llm_reply_error() 用的是 exit，而 exit **不会**执行 finally；进程被硬切时也一样。
 // 所以释放除了 finally 之外还要挂一层 shutdown 钩子，releaseSlot 本身是幂等的。
+// 钩子必须在这里就挂上：下面任何一处 llm_reply_error()（含配额不足）都会 exit，
+// 靠它把已经拿到的槽位退掉，否则一次被拒的请求会白占槽位到 TTL。
 register_shutdown_function($releaseSlots);
 
 // 槽位名必须带 IP：原来写死成 'llm-ip'，所有访客共用同一个文件，
@@ -144,7 +121,7 @@ if (!$ipSlot['ok']) {
     if ((string)($ipSlot['error'] ?? '') === 'STORAGE_UNAVAILABLE') {
         llm_reply_error(503, 'STORAGE_UNAVAILABLE', '服务暂时不可用，请稍后再试');
     }
-    header('Retry-After: 5');
+    header('Retry-After: ' . max(2, (int)($limits['llm_queue_retry'] ?? 5)));
     llm_reply_error(429, 'CONCURRENCY_LIMITED', '已有一次解卦正在进行，请等它结束再试');
 }
 if ((string)($ipSlot['slot'] ?? '') !== '') {
@@ -159,11 +136,39 @@ if (!$globalSlot['ok']) {
     }
     // 全站并发满了不是"失败"，是"要排队"：给 Retry-After，前端据此轮询重试（issue #67）。
     // 这里不做服务端排队——PHP 进程在等待期间同样占着 worker，那正是 #41 要避免的。
+    // 因此文案只说"稍候重试"，不承诺服务端已经替你排上了队。
     header('Retry-After: ' . max(2, (int)($limits['llm_queue_retry'] ?? 5)));
-    llm_reply_error(429, 'SERVER_BUSY', '当前解卦请求较多，已为你排队，请稍候');
+    llm_reply_error(429, 'SERVER_BUSY', '当前解卦请求较多，请稍候重试');
 }
 if ((string)($globalSlot['slot'] ?? '') !== '') {
     $heldSlots['llm-global'] = (string)$globalSlot['slot'];
+}
+
+// 3) 会话内请求配额
+$sessionQuota = $guard->sessions()->consumeRequest($sid, (int)($limits['req_session'] ?? 40));
+if (!$sessionQuota['ok']) {
+    $error = (string)($sessionQuota['error'] ?? 'QUOTA_EXCEEDED');
+    llm_reply_error($error === 'STORAGE_UNAVAILABLE' ? 503 : 429, $error, '当前会话请求次数已达上限');
+}
+
+// 4) 每 IP 小时请求配额（换令牌也绕不开）
+$ipQuota = $guard->quota()->consumeRequestIp($ip);
+if (!$ipQuota['ok']) {
+    $error = (string)($ipQuota['error'] ?? 'RATE_LIMITED');
+    llm_reply_error($error === 'STORAGE_UNAVAILABLE' ? 503 : 429, $error, '请求过于频繁，请稍后再试');
+}
+
+// 5) 请求体校验
+$raw = file_get_contents('php://input');
+$body = json_decode($raw ?: '{}', true);
+if (!is_array($body)) {
+    llm_reply_error(400, 'BAD_REQUEST', '请求体不是合法 JSON');
+}
+
+$validator = new LlmRequestValidator($limits);
+$valid = $validator->validate($body);
+if (!$valid['ok']) {
+    llm_reply_error(400, (string)($valid['error'] ?? 'BAD_REQUEST'), (string)($valid['message'] ?? ''));
 }
 
 // 6) 预算：原子预留（检查 + 计入在同一把锁里），请求结束后按实际 usage 结算

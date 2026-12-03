@@ -122,8 +122,9 @@ export function useAgent(): UseAgentReturn {
       appendTrace({
         id: `queue-${now.toString(36)}`,
         type: 'queue',
+        // 文案自带秒数，就不再给 durationMs——它会被渲染成 "150000ms"，
+        // 而这里的值其实是"累计已等"，不是单次耗时。
         label: `并发已满，正在排队（已等 ${Math.round(waitedMs / 1000)} 秒）`,
-        durationMs: waitedMs,
       });
     };
 
