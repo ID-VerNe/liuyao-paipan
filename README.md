@@ -171,7 +171,30 @@ LLM 决定下一步
 node tools/build-kb.mjs
 ```
 
-输出 `kb/chunks.json`、`kb/index.json`、`kb/manifest.json`（已 gitignore）。
+输出五个文件（均已在 .gitignore 里）：
+
+| 文件 | 用途 | 大小 |
+|---|---|---|
+| `kb/chunks.json` | 正文 | ~5.7 MB |
+| `kb/index.json` | BM25 倒排 | ~380 KB |
+| `kb/manifest.json` | 计数与构建信息 | ~3 KB |
+| `kb/meta.json` | 书目表 + 每 chunk 的 book 下标 + 术语表 | ~34 KB |
+| `kb/offsets.json` | 每 chunk 在 `chunks.json` 里的字节区间 | ~75 KB |
+
+后两个由 `tools/kb-shard.mjs` 生成（`build-kb.mjs` 末尾会自动调用，也可以单独跑）：
+
+```bash
+node tools/kb-shard.mjs         # 重建 kb/ 下的派生文件
+node tools/kb-shard.mjs tests/fixtures/kb   # 重建测试用迷你库
+```
+
+**为什么拆**：`/tools.php` 每个请求原本都要整读 + `json_decode` 5.7MB，连只回三个计数的 `?action=stats` 也一样（线上实测约 700ms）。拆开后 `stats()` 只读 manifest（约 3 KB，实测读入 2,795 B），检索只读 index + meta 再加最终入选的那几条正文（实测 508,403 B），展开正文按偏移 `fseek` 只取那一条（约 78 KB，其中 75 KB 是一次性的 offsets）。
+
+派生文件缺失、或与 `chunks.json` 对不上（`meta.json` / `offsets.json` 里带 `fingerprint.bytes`，运行期用 `filesize` 比对）时，`KnowledgeBase` 自动回退到"整读 chunks.json"的老路径：**慢，但检索结果与派生路径一致**（`tests/kb_lazy.php` 对两条路径做逐字段对照）。因此代码与产物的上传顺序不受约束。
+
+指纹只比字节数（哈希要把 5.7MB 读一遍，等于把优化吃掉）；万一重建后大小恰好相同而漏过，切片会解不出 JSON，此时按偏移失效处理：记一条 `error_log` 并整读兜底，不会静默返回空结果。
+
+> **升级提醒**：换到这套代码后必须重跑一次 `node tools/build-kb.mjs`（或 `node tools/kb-shard.mjs`）生成 `kb/meta.json` 与 `kb/offsets.json`，否则 `KnowledgeBase` 会一直走整读回退——功能正常，但本页面的优化收益为 0。`deploy/build.ps1` 已经把这两个文件列为打包必需，漏传会在打包阶段失败。
 
 ### 模型配置
 

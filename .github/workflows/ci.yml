@@ -98,3 +98,6 @@ jobs:
 
       - name: Security api e2e
         run: php tests/security_api_e2e.php
+
+      - name: Knowledge base lazy load
+        run: php tests/kb_lazy.php

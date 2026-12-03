@@ -3,6 +3,8 @@ kb/
 # 测试用的迷你知识库要进仓库，端到端不依赖 5.7MB 的真 kb
 !tests/fixtures/kb/
 !tests/fixtures/kb/*.json
+!tests/fixtures/kb-array/
+!tests/fixtures/kb-array/*.json
 agent-config.local.php
 deploy/public_html/
 deploy/*.zip

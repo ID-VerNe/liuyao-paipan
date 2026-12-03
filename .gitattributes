@@ -1,0 +1,7 @@
+# 测试用迷你知识库必须逐字节固定。
+#
+# kb/shards 的 offsets.json 记录的是「这份 chunks.json 的字节区间」，行尾一变偏移就全错。
+# 本机 Windows 的 core.autocrlf=true 会把已提交的 LF 检出成 CRLF，于是同一份 offsets
+# 在 Windows 上对、在 Linux CI 上错。这里显式锁成 LF，让检出字节与 CI 完全一致。
+tests/fixtures/kb/*.json text eol=lf
+tests/fixtures/kb-array/*.json text eol=lf
