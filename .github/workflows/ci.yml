@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'liuyao-frontend/**'
+      - 'src/**'
+      - 'tests/**'
+      - '*.php'
+      - 'autoloader.php'
+      - '.github/workflows/**'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'liuyao-frontend/**'
+      - 'src/**'
+      - 'tests/**'
+      - '*.php'
+      - 'autoloader.php'
+      - '.github/workflows/**'
+
+jobs:
+  web:
+    name: Web frontend (lint / build / test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: liuyao-frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.9
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: liuyao-frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build
+        run: pnpm build
+
+      - name: Unit tests
+        run: pnpm test
+
+  php:
+    name: PHP lint & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, curl, json
+
+      - name: Lint all PHP files
+        run: |
+          find . -type f -name '*.php' \
+            -not -path './deploy/public_html/*' \
+            -not -path './vendor/*' \
+            -print0 | xargs -0 -n1 php -l
+
+      - name: Run PHP test cases
+        run: php tests/test_cases.php
+
+      - name: Verify 64 hexagrams
+        run: php tests/verify_64gua.php
