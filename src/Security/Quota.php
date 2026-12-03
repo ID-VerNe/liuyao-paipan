@@ -10,7 +10,9 @@ namespace LiuYao\Security;
  *   - 每 session 请求数       LIUYAO_MAX_REQ_PER_SESSION   （默认 40，由 SessionStore 记）
  *   - 每 IP 每日 token        LIUYAO_MAX_TOKENS_PER_IP_DAY （默认 0 = 不限）
  *   - 全局每日 token          LIUYAO_MAX_TOKENS_GLOBAL_DAY （默认 0 = 不限）
- * 另有请求体上限、签发频率上限。
+ *
+ * 另有请求体上限（LIUYAO_MAX_API_PAYLOAD_BYTES / LIUYAO_MAX_TOOL_PAYLOAD_BYTES）与签发频率上限。
+ * 请求体上限是**硬上限**，没有"0 = 不限"档：0 会被压到 1 字节（"不限体积"本身就是 DoS 面）。
  *
  * token 预算默认关闭；显式设置正数时才会在同一自然日内熔断。
  * 计数文件放在 Web 根之外；跨日自动归零。
@@ -36,6 +38,8 @@ class Quota
             'tool_req_min_ip' => self::envInt('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP', 60),
             'tool_calls_session' => self::envInt('LIUYAO_MAX_TOOL_CALLS_PER_SESSION', 240),
             'tool_payload_bytes' => self::envInt('LIUYAO_MAX_TOOL_PAYLOAD_BYTES', 2000000),
+            'api_req_min_ip' => self::envInt('LIUYAO_MAX_API_REQ_PER_MIN_IP', 120),
+            'api_payload_bytes' => self::envInt('LIUYAO_MAX_API_PAYLOAD_BYTES', 8192),
         ];
         $this->limits = array_merge($defaults, $overrides);
     }
@@ -80,6 +84,29 @@ class Quota
     public function consumeToolMinuteIp(string $ip): array
     {
         return $this->consumeWindow('tool-ip-' . hash('sha256', $ip), 60, $this->limit('tool_req_min_ip', 60));
+    }
+
+    /**
+     * 每 IP 每分钟的 /api.php 配额。
+     *
+     * /api.php 是唯一不需要令牌的入口，单次排盘 0.5–0.9s 纯 CPU；没有这一层
+     * 就是一个免认证的算力放大器。次数给小（默认 120/分钟），正常起卦远用不到。
+     */
+    public function consumeApiMinuteIp(string $ip): array
+    {
+        return $this->consumeWindow('api-ip-' . hash('sha256', $ip), 60, $this->limit('api_req_min_ip', 120));
+    }
+
+    /**
+     * 令牌签发单独一个桶。
+     *
+     * 和排盘共用一个桶的话，共享出口（公司 NAT、校园网）里排盘打满 120 次/分钟
+     * 会连带把令牌续签也按住，AI 面板会莫名其妙 429。签发本来就有
+     * consumeMint() 按小时兜底，这里只是别让它被排盘挤掉。
+     */
+    public function consumeApiSessionMinuteIp(string $ip): array
+    {
+        return $this->consumeWindow('api-session-ip-' . hash('sha256', $ip), 60, $this->limit('api_req_min_ip', 120));
     }
 
     /** 令牌签发频率；只在新建 session 时计数（续签不占额度） */
