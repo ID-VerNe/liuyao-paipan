@@ -56,6 +56,9 @@ $fushenShen = array_values(array_filter($facts['fushen_all'], fn($f) => $f['dizh
 check(!empty($fushenShen['fushen_day_hai']), '伏神申金与日辰亥相害');
 check(str_contains(implode('；', $facts['lines']['定应期']), '即时择选'), '即时饮食问题不取远期应期');
 
+$factsToday = (new ChartFacts($chart, '今天中午吃什么', '饮食'))->build();
+check($factsToday['yingqi'] === [], '“今天中午吃什么”也不返回远期应期候选');
+
 $humanize = new ReflectionMethod(\LiuYao\Agent\ToolService::class, 'humanizeCitations');
 $humanize->setAccessible(true);
 $clean = $humanize->invoke(new \LiuYao\Agent\ToolService([]), "结论见依据[S1]，另一条[S3]，未知[S9]。", [

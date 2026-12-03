@@ -734,8 +734,9 @@ class ChartFacts
         }
 
         $targetDates = $this->targetDates();
-        if (!$targetDates && $this->isInstantChoice()) {
+        if ($this->isInstantChoice()) {
             // 即时择选（如中午吃什么）不需要远期应期，避免模型把日辰候选当“择日”。
+            // 指定日期仍由 target_dates 提供；这里只清空远期应期候选。
             $yingqi = [];
         }
         if ($primary) {
@@ -903,7 +904,9 @@ class ChartFacts
             $lines['定应期'][] = $text;
         }
         if ($targetDates) {
-            $lines['定应期'][] = '问题已指定日期，远期应期仅作参考，不替代指定流日。';
+            $lines['定应期'][] = $this->isInstantChoice()
+                ? '即时择选：按指定日期当天的可用时段（如午时 11:00–13:00）与现实条件判断，不另列远期应期。'
+                : '问题已指定日期，远期应期仅作参考，不替代指定流日。';
         } elseif ($this->isInstantChoice()) {
             $lines['定应期'][] = '即时择选：不取远期应期；按当天可用时段（午时 11:00–13:00）与现实条件决定即可。';
         } else {

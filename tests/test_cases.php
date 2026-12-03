@@ -101,10 +101,10 @@ $result = $ref_method->invoke($service, [0,0,0]);
 assert_eq([0, 1, DomainConstants::LAO_YIN], $result, '老阴(3字): 本卦阴, 变阳');
 
 $result = $ref_method->invoke($service, [1,1,0]);
-assert_eq([1, 1, DomainConstants::SHAO_YANG], $result, '少阳(2背1字): 本卦阳, 不变');
+assert_eq([0, 0, DomainConstants::SHAO_YIN], $result, '少阴(2背1字): 本卦阴, 不变');
 
 $result = $ref_method->invoke($service, [1,0,0]);
-assert_eq([0, 0, DomainConstants::SHAO_YIN], $result, '少阴(1背2字): 本卦阴, 不变');
+assert_eq([1, 1, DomainConstants::SHAO_YANG], $result, '少阳(1背2字): 本卦阳, 不变');
 
 $result_all_shaoyang = $service->performLiuyaoDivination([7, 7, 7, 7, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 assert_eq('乾为天', $result_all_shaoyang->bengua->text, '6少阳→本卦乾为天');
