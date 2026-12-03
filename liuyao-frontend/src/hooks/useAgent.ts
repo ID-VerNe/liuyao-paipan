@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentCase, AgentTraceItem, AuditResult, EvidenceSnippet, InterpretStatus, PlanMeta } from '../types/agent';
+import type { AgentCase, AgentPhase, AgentTraceItem, AuditResult, EvidenceSnippet, InterpretStatus, PlanMeta } from '../types/agent';
 import type { AgentRunRequest, AgentRunState } from '../agent/loop';
 import { addUserAnswer, runAgent } from '../agent/loop';
 
@@ -9,6 +9,8 @@ export interface UseAgentReturn {
   readonly snippets: readonly EvidenceSnippet[];
   readonly markdown: string;
   readonly status: InterpretStatus;
+  readonly phase: AgentPhase;
+  readonly elapsedSeconds: number;
   readonly audit: AuditResult | null;
   readonly pendingQuestion: string | null;
   readonly error: string | null;
@@ -36,43 +38,60 @@ export function useAgent(): UseAgentReturn {
   const [snippets, setSnippets] = useState<readonly EvidenceSnippet[]>([]);
   const [markdown, setMarkdown] = useState('');
   const [status, setStatus] = useState<InterpretStatus>('idle');
+  const [phase, setPhase] = useState<AgentPhase>('');
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [audit, setAudit] = useState<AuditResult | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const resumeRef = useRef<AgentRunState | null>(null);
+  const elapsedTimerRef = useRef<number | null>(null);
+
+  const stopElapsed = useCallback(() => {
+    if (elapsedTimerRef.current !== null) {
+      window.clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => () => {
     abortRef.current?.abort();
     abortRef.current = null;
-  }, []);
+    stopElapsed();
+  }, [stopElapsed]);
 
   const reset = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     resumeRef.current = null;
+    stopElapsed();
     setMeta(null);
     setTrace([]);
     setSnippets([]);
     setMarkdown('');
     setStatus('idle');
+    setPhase('');
+    setElapsedSeconds(0);
     setAudit(null);
     setPendingQuestion(null);
     setError(null);
-  }, []);
+  }, [stopElapsed]);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     resumeRef.current = null;
+    stopElapsed();
+    setPhase('');
     setStatus((s) => (s === 'running' ? 'aborted' : s));
-  }, []);
+  }, [stopElapsed]);
 
   const execute = useCallback(async (req: AgentRunRequest, resume?: AgentRunState) => {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
 
+    stopElapsed();
     if (!resume) {
       setMeta(metaFromChart(req.chart));
       setTrace([]);
@@ -81,10 +100,13 @@ export function useAgent(): UseAgentReturn {
       setAudit(null);
       setPendingQuestion(null);
       setError(null);
+      setPhase('thinking');
+      setElapsedSeconds(0);
     } else {
       setPendingQuestion(null);
       setError(null);
     }
+    elapsedTimerRef.current = window.setInterval(() => setElapsedSeconds((v) => v + 1), 1000);
     setStatus('running');
 
     const appendTrace = (item: AgentTraceItem) => {
@@ -121,6 +143,7 @@ export function useAgent(): UseAgentReturn {
           onCase: applyCase,
           onMeta: (m) => setMeta((prev) => prev ? { ...prev, bengua: m.bengua, biangua: m.biangua } : prev),
           onStatus: (s) => {
+            setPhase(s);
             if (s === 'done') setStatus('done');
           },
         },
@@ -130,27 +153,37 @@ export function useAgent(): UseAgentReturn {
 
       if (result.status === 'done') {
         resumeRef.current = null;
+        stopElapsed();
         setMarkdown(result.markdown ?? '');
+        setPhase('done');
         setStatus('done');
       } else if (result.status === 'paused') {
         resumeRef.current = result.state ?? null;
+        stopElapsed();
+        setPhase('');
         setPendingQuestion(result.question ?? null);
         setStatus('paused');
       } else if (result.status === 'aborted') {
         resumeRef.current = null;
+        stopElapsed();
+        setPhase('');
         setStatus((s) => (s === 'running' ? 'aborted' : s));
       } else {
         resumeRef.current = null;
+        stopElapsed();
+        setPhase('');
         setError(result.error ?? '解卦失败');
         setStatus('error');
       }
     } catch (err) {
       if (ac.signal.aborted) return;
       resumeRef.current = null;
+      stopElapsed();
+      setPhase('');
       setError(err instanceof Error ? err.message : '解卦失败');
       setStatus('error');
     }
-  }, []);
+  }, [stopElapsed]);
 
   const start = useCallback(async (req: AgentRunRequest) => {
     resumeRef.current = null;
@@ -165,5 +198,5 @@ export function useAgent(): UseAgentReturn {
     await execute(state.req, state);
   }, [execute]);
 
-  return { meta, trace, snippets, markdown, status, audit, pendingQuestion, error, start, continueRun, stop, reset };
+  return { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, start, continueRun, stop, reset };
 }

@@ -7,6 +7,8 @@ export interface UseDivinationReturn {
   readonly loading: boolean;
   readonly error: string | null;
   readonly revision: number;
+  /** 请求代次：每次 performDivination 发出瞬间自增，供等待秒数按代次重置。 */
+  readonly generation: number;
   readonly performDivination: (coins?: readonly number[]) => void;
   readonly restore: (result: DivinationResult, coins: readonly number[] | null) => void;
   readonly reset: () => void;
@@ -15,8 +17,9 @@ export interface UseDivinationReturn {
 
 const API_BASE = '';
 const REQUEST_TIMEOUT_MS = 30_000;
+export const REQUEST_TIMEOUT_MESSAGE = '排盘请求超时（30 秒）。请检查网络后重试。';
 
-function messageForError(err: unknown): string {
+export function messageForError(err: unknown): string {
   if (err instanceof Error) {
     const status = err.message.match(/API 请求失败: (\d{3})/)?.[1];
     if (status === '502') return '服务暂时不可用（502）。请检查网络后重试。';
@@ -34,9 +37,11 @@ export function useDivination(): UseDivinationReturn {
   const [error, setError] = useState<string | null>(null);
   const [coins, setCoins] = useState<readonly number[] | null>(null);
   const [revision, setRevision] = useState(0);
+  const [generation, setGeneration] = useState(0);
   const requestIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const timeoutRef = useRef<number | null>(null);
+  const timedOutRef = useRef(false);
 
   const clearRequestTimeout = useCallback(() => {
     if (timeoutRef.current !== null) {
@@ -62,11 +67,16 @@ export function useDivination(): UseDivinationReturn {
   const performDivination = useCallback(async (coins?: readonly number[]) => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
+    setGeneration((value) => value + 1);
     clearRequestTimeout();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    timedOutRef.current = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOutRef.current = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
     timeoutRef.current = timeoutId;
 
     setLoading(true);
@@ -104,11 +114,12 @@ export function useDivination(): UseDivinationReturn {
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
       if (controller.signal.aborted) {
-        setError('排盘请求超时（30 秒）。请检查网络后重试。');
-      } else {
-        // 重排失败不清空上一次成功结果；页面用非阻塞提示说明仍在显示旧盘。
-        setError(messageForError(err));
+        // 仅真正的 30s 超时才出超时文案；被新请求取代 / 卸载 / reset 的中止不报错。
+        if (timedOutRef.current) setError(REQUEST_TIMEOUT_MESSAGE);
+        return;
       }
+      // 重排失败不清空上一次成功结果；页面用非阻塞提示说明仍在显示旧盘。
+      setError(messageForError(err));
     } finally {
       window.clearTimeout(timeoutId);
       if (timeoutRef.current === timeoutId) timeoutRef.current = null;
@@ -137,6 +148,6 @@ export function useDivination(): UseDivinationReturn {
     setRevision((value) => value + 1);
   }, [cancelPending]);
 
-  return { result, loading, error, revision, performDivination, restore, reset, coins };
+  return { result, loading, error, revision, generation, performDivination, restore, reset, coins };
 }
 

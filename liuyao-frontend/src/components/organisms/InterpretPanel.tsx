@@ -22,6 +22,13 @@ const BUSY_START_REASON_ID = 'interpret-start-busy-reason';
 const BUSY_COPY_REASON = '正在重新排盘，完成前不能复制当前解卦稿。';
 const BUSY_START_REASON = '正在重新排盘，完成前不能开始新的解卦。';
 
+function formatElapsed(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`;
+}
+
 function stringify(value: unknown): string {
   try {
     return JSON.stringify(value, null, 2);
@@ -100,7 +107,7 @@ export default function InterpretPanel({
   const [copyError, setCopyError] = useState(false);
   const [showTrace, setShowTrace] = useState(false);
   const [answer, setAnswer] = useState('');
-  const { meta, trace, snippets, markdown, status, audit, pendingQuestion, error, start, continueRun, stop } = useAgent();
+  const { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, start, continueRun, stop } = useAgent();
 
   useEffect(() => {
     setAnswer('');
@@ -118,9 +125,14 @@ export default function InterpretPanel({
   const startBusyDisabled = busy && !running;
   const hasResult = markdown.length > 0;
   const toolCalls = trace.filter((t) => t.type === 'tool_call').length;
+  const phaseLabel = phase === 'tool'
+    ? '正在调用工具'
+    : phase === 'writing'
+      ? '正在写稿'
+      : '正在思考';
   const progressText = toolCalls > 0
-    ? `正在解卦 · 已调用 ${toolCalls} 次工具`
-    : '正在解卦 · 正在准备工具…';
+    ? `${phaseLabel} · 已调用 ${toolCalls} 次工具`
+    : '正在准备工具…';
   const headings = hasResult ? extractHeadings(markdown).filter((heading) => heading.level === 2) : [];
 
   const handleStart = useCallback(() => {
@@ -262,7 +274,7 @@ export default function InterpretPanel({
             </button>
           )}
           {status === 'done' && hasResult && (
-            <span className="text-xs text-text-muted font-label">已完成 · {toolCalls} 次工具调用</span>
+            <span className="text-xs text-text-muted font-label">耗时 {formatElapsed(elapsedSeconds)} · {toolCalls} 次工具调用</span>
           )}
         </div>
 
@@ -393,6 +405,7 @@ export default function InterpretPanel({
           <div className="py-4 text-center text-sm text-text-muted">
             <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent align-middle motion-reduce:animate-none" aria-hidden="true" />
             {progressText}
+            <span aria-hidden="true"> · 已 {elapsedSeconds} 秒</span>
           </div>
         )}
 
@@ -420,6 +433,7 @@ export default function InterpretPanel({
             {running && (
               <p className="mb-2 text-center text-xs text-text-muted">
                 {progressText}
+                <span aria-hidden="true"> · 已 {elapsedSeconds} 秒</span>
               </p>
             )}
             <div className="mx-auto max-w-[42em]">

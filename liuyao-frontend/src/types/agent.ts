@@ -40,6 +40,9 @@ export interface KbSnippet {
 
 export type InterpretStatus = 'idle' | 'running' | 'done' | 'paused' | 'error' | 'aborted';
 
+/** Agent 当前所处进度阶段；空串表示尚未开始或已结束冻结。 */
+export type AgentPhase = 'thinking' | 'tool' | 'writing' | 'done' | '';
+
 /* ---------- Pi-style AgentLoop types ---------- */
 
 export interface ToolEnvelope {

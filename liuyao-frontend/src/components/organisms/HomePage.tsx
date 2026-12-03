@@ -3,6 +3,7 @@ import type { DivinationResult } from '../../types';
 import type { InterpretStatus } from '../../types/agent';
 import { mockResult } from '../../data/mockData';
 import { useDivination } from '../../hooks/useDivination';
+import { useWaitSeconds } from '../../hooks/useWaitSeconds';
 import { useHistory } from '../../hooks/useHistory';
 import type { HistoryEntry } from '../../lib/history';
 import { copyText } from '../../lib/clipboard';
@@ -26,7 +27,7 @@ export interface HomePageProps {
 }
 
 export default function HomePage({ result: propResult }: HomePageProps) {
-  const { result: apiResult, loading, error, revision, performDivination, restore, reset, coins } = useDivination();
+  const { result: apiResult, loading, error, revision, generation, performDivination, restore, reset, coins } = useDivination();
   const { entries: historyEntries, add: addHistory, remove: removeHistory, clear: clearHistory } = useHistory();
   const [copied, setCopied] = useState(false);
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -36,30 +37,13 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const [interpretMarkdown, setInterpretMarkdown] = useState('');
   const [interpretStatus, setInterpretStatus] = useState<InterpretStatus>('idle');
   const [dialog, setDialog] = useState<'history' | 'privacy' | 'glossary' | 'about' | null>(null);
-  const [restoreVersion, setRestoreVersion] = useState(0);
-  const [waitSeconds, setWaitSeconds] = useState(0);
   const lastSavedRef = useRef('');
   const requestedCoinsRef = useRef<readonly number[] | null>(null);
 
   // Fallback to mock data if the API fails and the user chooses to view an example.
   const effectiveResult = useFallback ? propResult ?? mockResult : apiResult;
 
-  // A new chart invalidates the previous interpretation. Depend on the result
-  // object (not only its second-level time) so same-second recasts also reset.
-  useEffect(() => {
-    setInterpretMarkdown('');
-    setInterpretStatus('idle');
-  }, [effectiveResult]);
-
-  useEffect(() => {
-    if (!loading) {
-      setWaitSeconds(0);
-      return;
-    }
-    setWaitSeconds(0);
-    const timer = window.setInterval(() => setWaitSeconds((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [loading]);
+  const waitSeconds = useWaitSeconds(loading, generation);
 
   // 起卦成功后自动留一份本地历史；示例盘与无问题盘不写入。
   useEffect(() => {
@@ -151,7 +135,6 @@ export default function HomePage({ result: propResult }: HomePageProps) {
     setDialog(null);
     requestedCoinsRef.current = entry.coins;
     lastSavedRef.current = `${entry.result.time}|${entry.result.bengua.name}|${entry.result.biangua.name}|${entry.question.trim()}`;
-    setRestoreVersion((value) => value + 1);
     restore(entry.result, entry.coins);
   }, [restore]);
 
@@ -404,7 +387,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             ) : (
               <div id="ai" className="scroll-mt-24">
                 <InterpretPanel
-                  key={`${effectiveResult.time}-${effectiveResult.bengua.name}-${effectiveResult.biangua.name}-${restoreVersion}-${revision}`}
+                  key={revision}
                   chart={effectiveResult}
                   question={lockedQuestion}
                   busy={loading}
