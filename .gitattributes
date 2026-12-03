@@ -1,3 +1,21 @@
+# 全仓统一 LF：仓库对象不再出现 CRLF；Windows 检出仍受 core.autocrlf 影响，
+# 但提交进对象库的一律是 LF，避免同一份代码在 master 和 PR 分支里字节不同。
+* text=auto eol=lf
+
+# 二进制资源不参与行尾转换与文本 diff。
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.zip binary
+*.gz binary
+
 # 测试用迷你知识库必须逐字节固定。
 #
 # kb/shards 的 offsets.json 记录的是「这份 chunks.json 的字节区间」，行尾一变偏移就全错。
