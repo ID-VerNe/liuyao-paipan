@@ -32,7 +32,7 @@ export default function Markdown({ content }: MarkdownProps) {
         if (b.type === 'hr') return <div key={key} className="my-4 h-px bg-border" />;
         if (b.type === 'h') {
           const cls = b.level === 1
-            ? 'text-2xl font-black text-primary pt-2'
+            ? 'text-2xl font-bold text-primary pt-2'
             : b.level === 2
               ? 'text-lg font-bold text-primary pt-3 pb-1 border-b border-border/60'
               : 'text-base font-semibold text-text pt-2';

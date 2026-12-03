@@ -53,7 +53,7 @@ export function GlossaryDialog({ open, onClose }: InfoDialogProps) {
       <dl className="divide-y divide-border/60">
         {GLOSSARY_TERMS.map((item) => (
           <div key={item.term} className="grid gap-1 py-3 sm:grid-cols-[7rem_1fr] sm:gap-3">
-            <dt className="font-headline text-sm font-black text-primary">{item.term}</dt>
+            <dt className="font-headline text-sm font-bold text-primary">{item.term}</dt>
             <dd className="text-sm leading-7 text-text-secondary">{item.description}</dd>
           </div>
         ))}

@@ -12,10 +12,10 @@ export default function SiteHeader({ hasChart, hasQuestion, onHistory, onGlossar
     <header className="border-b border-border/70 bg-background/90 pt-[env(safe-area-inset-top)]">
       <div className="mx-auto flex max-w-[960px] flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 sm:py-3">
         <a href="#main" className="flex min-h-11 items-center gap-2 rounded-full text-text no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full border border-primary/30 bg-card font-headline text-sm font-black text-primary">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full border border-primary/30 bg-card font-headline text-sm font-bold text-primary">
             易
           </span>
-          <span className="font-headline text-base font-black tracking-wide text-primary">六爻排盘</span>
+          <span className="font-headline text-base font-bold tracking-wide text-primary">六爻排盘</span>
         </a>
 
         <nav aria-label="站内导航" className="flex flex-wrap items-center gap-0.5">

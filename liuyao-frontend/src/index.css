@@ -1,12 +1,10 @@
 @import "tailwindcss";
 
-/* 本地字体：Noto Serif SC (中文宋体，仅简体中文子集 + 拉丁) */
+/* 本地字体：Noto Serif SC (中文宋体，仅简体中文子集 + 拉丁)；仅保留 400/700，900 字重已下线 */
 @import "@fontsource/noto-serif-sc/chinese-simplified-400.css";
 @import "@fontsource/noto-serif-sc/chinese-simplified-700.css";
-@import "@fontsource/noto-serif-sc/chinese-simplified-900.css";
 @import "@fontsource/noto-serif-sc/latin-400.css";
 @import "@fontsource/noto-serif-sc/latin-700.css";
-@import "@fontsource/noto-serif-sc/latin-900.css";
 
 /* 本地字体：Public Sans (英文标签，仅拉丁子集) */
 @import "@fontsource/public-sans/latin-400.css";

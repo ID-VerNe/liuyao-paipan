@@ -61,7 +61,7 @@ export default function DivinationSetup({ question, onQuestionChange, onCast, lo
     <section className="rounded-2xl border border-border bg-card p-5 shadow-card sm:p-7">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-headline text-xl font-black tracking-wide text-primary">先问事，再起卦</h2>
+          <h2 className="font-headline text-xl font-bold tracking-wide text-primary">先问事，再起卦</h2>
           <p className="mt-1 text-sm leading-6 text-text-secondary">
             三枚硬币投六次，或快速起卦；卦成后再由 AI 按这张盘解读。
           </p>

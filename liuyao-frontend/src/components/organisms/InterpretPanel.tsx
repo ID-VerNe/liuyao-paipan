@@ -183,7 +183,7 @@ export default function InterpretPanel({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-gold" />
-            <h2 className="font-headline text-lg font-black tracking-wide text-primary sm:text-xl">AI 解卦</h2>
+            <h2 className="font-headline text-lg font-bold tracking-wide text-primary sm:text-xl">AI 解卦</h2>
             <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-label text-text-secondary">
               过程可核对
             </span>
@@ -399,7 +399,7 @@ export default function InterpretPanel({
         {hasResult && (
           <div className="rounded-card border border-border bg-card px-5 py-5">
             <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-border/60 pb-3">
-              <span className="font-label text-xs font-black tracking-[0.2em] text-gold-text">解卦稿</span>
+              <span className="font-label text-xs font-bold tracking-[0.2em] text-gold-text">解卦稿</span>
               <span className="text-[11px] text-text-muted">
                 {meta ? `${meta.bengua} → ${meta.biangua}` : `${chart.bengua.name} → ${chart.biangua.name}`}
               </span>
