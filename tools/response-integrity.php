@@ -195,12 +195,122 @@ function integrity_is_waf_challenge(string $body): bool
 }
 
 /**
+ * 取 WAF 的 `__test` cookie。
+ *
+ * 为什么需要：这台主机给每个端点都套了 JS 挑战，没有 cookie 时 `/` 回的是 200
+ * 挑战页，`integrity_run()` 只能判 SKIP（退出码 2）。也就是说**不改这里，
+ * HTML 侧的 marker/between 判据在线上永远验不到**，只能靠手工打开浏览器。
+ *
+ * 取值顺序（都不设就照旧不发 Cookie，结果是 SKIP，脚本会明说）：
+ *   1) `LIUYAO_TEST_COOKIE`：直接给值。`abc123`、`__test=abc123`、
+ *      `__test=abc123; CONSENT=YES+` 三种写法都接受。
+ *   2) `LIUYAO_COOKIE_BRIDGE_URL` + `LIUYAO_COOKIE_BRIDGE_KEY`：向 cookie-bridge
+ *      领一次，按 `expires` 缓存在临时目录，避免每跑一次就消耗一次 key 次数。
+ *
+ * 返回 `['header' => ?string, 'source' => string]`，source 只用于输出——
+ * 看到一串 SKIP 时，得能一眼分清"没配凭据"和"网络/证书有问题"。
+ *
+ * @return array{header: ?string, source: string}
+ */
+function integrity_cookie(bool $refresh = false): array
+{
+    // 一次运行要打好几个端点，bridge 领取结果在进程内复用一次就够。
+    // $refresh 只给测试用：同一进程内改 env 后要能重新解析，否则测不出两种情形。
+    static $memo = null;
+    if (is_array($memo) && !$refresh) {
+        return $memo;
+    }
+
+    $raw = getenv('LIUYAO_TEST_COOKIE');
+    if (is_string($raw) && trim($raw) !== '') {
+        $value = trim($raw);
+        $header = str_contains($value, '=') ? $value : '__test=' . $value;
+        return $memo = ['header' => $header, 'source' => 'LIUYAO_TEST_COOKIE'];
+    }
+
+    $url = getenv('LIUYAO_COOKIE_BRIDGE_URL');
+    $key = getenv('LIUYAO_COOKIE_BRIDGE_KEY');
+    if (!is_string($url) || $url === '' || !is_string($key) || $key === '') {
+        return $memo = ['header' => null, 'source' => '无（未配置凭据，大概率只能拿到挑战页）'];
+    }
+
+    $cache = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'liuyao-cookie-bridge-' . md5($url) . '.json';
+    if (is_file($cache)) {
+        $cached = json_decode((string)file_get_contents($cache), true);
+        // expires 是毫秒时间戳；留 5 分钟余量，避免刚好在过期边界上被拒。
+        if (is_array($cached) && (int)($cached['expires'] ?? 0) > (time() + 300) * 1000
+            && is_string($cached['cookie'] ?? null) && $cached['cookie'] !== '') {
+            return $memo = ['header' => '__test=' . $cached['cookie'], 'source' => 'cookie-bridge（本地缓存）'];
+        }
+    }
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 15,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_HTTPHEADER => ['X-Api-Key: ' . $key],
+        CURLOPT_USERAGENT => integrity_user_agent(),
+    ]);
+    integrity_apply_ca($ch);
+    $body = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+
+    $data = is_string($body) ? json_decode($body, true) : null;
+    $value = is_array($data) ? (string)($data['cookie'] ?? '') : '';
+    if ($status !== 200 || $value === '') {
+        return $memo = ['header' => null, 'source' => "cookie-bridge 领取失败（HTTP {$status}）"];
+    }
+    @file_put_contents($cache, (string)json_encode($data));
+    // 缓存里是能过 WAF 的门票，别留在别人可读的临时目录权限上。
+    @chmod($cache, 0600);
+
+    return $memo = ['header' => '__test=' . $value, 'source' => 'cookie-bridge（刚领取）'];
+}
+
+/**
+ * UA 默认用真浏览器串：这类主机的 CDN 层按 UA 拦，不带 UA 直接 520——
+ * 那不是"站点挂了"，是"请求根本没进去"，用工具自己的 UA 只会把问题说错。
+ * `LIUYAO_TEST_UA` 可覆盖（例如想复现非浏览器调用方的遭遇）。
+ */
+function integrity_user_agent(): string
+{
+    $ua = getenv('LIUYAO_TEST_UA');
+    if (is_string($ua) && trim($ua) !== '') {
+        return trim($ua);
+    }
+    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        . ' (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
+}
+
+/**
+ * 配 CA。本地 PHP 常常没有系统 CA（Windows 尤其），不配就直接连不上。
+ * 复用部署里已有的 `LIUYAO_CA_BUNDLE`，**不**提供"关掉校验"的开关：
+ * 那等于把"响应是否被改过"这件事交给一个连身份都不验的连接来回答。
+ *
+ * @param CurlHandle $ch
+ */
+function integrity_apply_ca($ch): void
+{
+    $ca = getenv('LIUYAO_CA_BUNDLE');
+    if (is_string($ca) && $ca !== '' && is_file($ca)) {
+        curl_setopt($ch, CURLOPT_CAINFO, $ca);
+    }
+}
+
+/**
  * 拉一个 URL，返回正文 + 状态码 + Content-Type。
  *
  * @return array{status: int, body: string, type: string, error: ?string}
  */
 function integrity_fetch(string $url, array $headers = []): array
 {
+    $cookie = integrity_cookie()['header'];
+    if ($cookie !== null) {
+        $headers[] = 'Cookie: ' . $cookie;
+    }
+
     $ch = curl_init($url);
     $opts = [
         CURLOPT_RETURNTRANSFER => true,
@@ -209,15 +319,10 @@ function integrity_fetch(string $url, array $headers = []): array
         CURLOPT_TIMEOUT => 20,
         CURLOPT_CONNECTTIMEOUT => 10,
         CURLOPT_HTTPHEADER => array_merge(['Cache-Control: no-cache'], $headers),
-        CURLOPT_USERAGENT => 'liuyao-integrity/1.0',
+        CURLOPT_USERAGENT => integrity_user_agent(),
     ];
     // 本地 PHP 常常没有系统 CA（Windows 尤其），此时不配 CAINFO 会直接连不上。
-    // 复用部署里已有的 LIUYAO_CA_BUNDLE，**不**提供"关掉校验"的开关：那等于把
-    // "响应是否被改过"这件事交给一个连身份都不验的连接来回答。
-    $ca = getenv('LIUYAO_CA_BUNDLE');
-    if (is_string($ca) && $ca !== '' && is_file($ca)) {
-        $opts[CURLOPT_CAINFO] = $ca;
-    }
+    integrity_apply_ca($ch);
     curl_setopt_array($ch, $opts);
     $body = curl_exec($ch);
     $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
@@ -348,6 +453,8 @@ function integrity_main(array $argv): int
     }
 
     echo "响应完整性检查：{$base}\n";
+    $cookie = integrity_cookie();
+    echo "  Cookie：{$cookie['source']}\n";
     $result = integrity_run($base, $token);
     foreach ($result['lines'] as $line) {
         echo $line . "\n";
@@ -362,6 +469,9 @@ function integrity_main(array $argv): int
     if ($result['checked'] === 0) {
         echo "  一个端点都没验到（{$result['skipped']} 个跳过）——这不等于干净。\n";
         echo "  排查：网络是否可达、本地 CA 是否配（LIUYAO_CA_BUNDLE）、是否被主机 WAF 拦。\n";
+        if ($cookie['header'] === null) {
+            echo "  这台主机套了 JS 挑战：配 LIUYAO_TEST_COOKIE 或 LIUYAO_COOKIE_BRIDGE_URL/KEY 再来一次。\n";
+        }
         return 2;
     }
     if ($result['skipped'] > 0) {
