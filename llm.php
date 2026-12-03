@@ -25,6 +25,7 @@ set_time_limit(240);
 require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\LlmProxy;
+use LiuYao\Security\ClientIp;
 use LiuYao\Security\LlmRequestValidator;
 use LiuYao\Security\RequestGuard;
 
@@ -83,7 +84,8 @@ if (!$auth['ok']) {
 }
 
 $sid = (int)$auth['sid'];
-$ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+// 真实客户端 IP：反代场景下 REMOTE_ADDR 是代理地址，直接拿来当限额键会塌缩成单桶
+$ip = ClientIp::ip($_SERVER);
 $limits = $guard->quota()->limits();
 
 // 2) 会话内请求配额

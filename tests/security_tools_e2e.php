@@ -43,10 +43,10 @@ function eq($expected, $actual, string $label): void
 }
 
 /** @return array{status:int, json:?array, raw:string} */
-function call(string $base, string $path, ?array $payload = null, string $token = '', string $method = 'POST'): array
+function call(string $base, string $path, ?array $payload = null, string $token = '', string $method = 'POST', array $extraHeaders = []): array
 {
     $http = ['method' => $payload === null ? 'GET' : $method, 'ignore_errors' => true, 'timeout' => 20];
-    $headers = [];
+    $headers = $extraHeaders;
     if ($token !== '') {
         $headers[] = 'X-Liuyao-Token: ' . $token;
     }
@@ -127,7 +127,14 @@ function startSite(string $root, string $tag, array $env): array
     // SystemRoot 之类的变量。安全数据目录必须在站点根之外，否则 Storage 会主动拒绝。
     putenv('LIUYAO_SEC_DIR=' . $dir . '-sec');
     putenv('LIUYAO_SESSION_SECRET=e2e-kb-secret-0123456789abcdef01234567');
-    foreach (['LIUYAO_MAX_KB_CHARS_PER_SESSION', 'LIUYAO_MAX_KB_READS_PER_SESSION', 'LIUYAO_MAX_TOOL_CALLS_PER_SESSION'] as $key) {
+    // putenv 是改进程级的环境，会跨站点残留：不在这里清掉，上一个站点的信任列表
+    // 就会漏到下一个站点，IP 断言测着测着就串味了（ps1 那边是 Remove-Item）。
+    foreach ([
+        'LIUYAO_MAX_KB_CHARS_PER_SESSION',
+        'LIUYAO_MAX_KB_READS_PER_SESSION',
+        'LIUYAO_MAX_TOOL_CALLS_PER_SESSION',
+        'LIUYAO_TRUSTED_PROXIES',
+    ] as $key) {
         putenv($key);
     }
     foreach ($env as $k => $v) {
@@ -173,9 +180,9 @@ function stopSite(array $site): void
     removeTree($site['dir'] . '-sec');
 }
 
-function token(string $base): string
+function token(string $base, array $extraHeaders = []): string
 {
-    $r = call($base, '/api.php?action=session');
+    $r = call($base, '/api.php?action=session', null, '', 'GET', $extraHeaders);
     $t = $r['json']['data']['token'] ?? '';
     if (!is_string($t) || $t === '') {
         throw new RuntimeException('签发令牌失败：HTTP ' . $r['status']);
@@ -292,6 +299,58 @@ try {
     ok(($b2['json']['ok'] ?? false) === true, 'id 别名第 2 次展开成功');
     eq('REFERENCE_BUDGET', (string)($b3['json']['error'] ?? ''), 'id 别名第 3 次同样被次数闸拦住');
     ok(!array_key_exists('data', (array)$b3['json']), 'id 别名超限时也不带 data');
+
+    // ---------------------------------------------------------------- 客户端 IP 自检
+    // ?action=ip 是运维用来判断"反代到底有没有把真实 IP 传下来"的端点（issue #46）。
+    // 默认只信回环：本机起 php -S，REMOTE_ADDR 恒为 127.0.0.1，正好是可信代理。
+    echo "=== 客户端 IP（server H：默认只信回环）===\n";
+    $h = startSite($root, 'ip', []);
+    $sites[] = $h;
+    $tokH = token($h['base']);
+
+    $r = call($h['base'], '/tools.php?action=ip', null, $tokH);
+    eq('remote', (string)($r['json']['data']['source'] ?? ''), '没有代理头时 source=remote');
+    eq('127.0.0.1', (string)($r['json']['data']['ip'] ?? ''), '没有代理头时 ip=REMOTE_ADDR');
+    ok(($r['json']['data']['remote_trusted'] ?? null) === true, '回环来源被认作可信代理');
+
+    // 令牌是绑真实 IP 的，所以"通过代理访问"必须用同一个 X-Real-IP 签发，
+    // 否则第一次替换 IP 就会被 TOKEN_IP_MISMATCH 拒掉（这一步本身也说明了绑定生效）
+    $tokH2 = token($h['base'], ['X-Real-IP: 198.51.100.7']);
+    $r = call($h['base'], '/tools.php?action=ip', null, $tokH2, 'GET', ['X-Real-IP: 198.51.100.7']);
+    eq('real_ip', (string)($r['json']['data']['source'] ?? ''), '可信代理给的 X-Real-IP 被采用');
+    eq('198.51.100.7', (string)($r['json']['data']['ip'] ?? ''), 'ip 取到真实客户端');
+
+    $r = call($h['base'], '/tools.php?action=ip', null, $tokH2);
+    eq('TOKEN_IP_MISMATCH', (string)($r['json']['error'] ?? ''), '同一令牌换个真实 IP 就被拒（绑定的是真实 IP，不是代理地址）');
+
+    $r = call($h['base'], '/tools.php?action=ip', null, $tokH, 'GET', ['X-Real-IP: not-an-ip']);
+    eq('fallback', (string)($r['json']['data']['source'] ?? ''), '非法 X-Real-IP 被无视（标 fallback：传了头但值不可信）');
+    eq('127.0.0.1', (string)($r['json']['data']['ip'] ?? ''), '非法 X-Real-IP 时 ip 仍是 REMOTE_ADDR');
+
+    // 两个头一致：按模板配好的正常形态
+    $both = ['X-Real-IP: 198.51.100.9', 'X-Forwarded-For: 198.51.100.9'];
+    $tokH3 = token($h['base'], $both);
+    $r = call($h['base'], '/tools.php?action=ip', null, $tokH3, 'GET', $both);
+    eq('real_ip', (string)($r['json']['data']['source'] ?? ''), '两个头一致时采用 / 来源标 real_ip');
+    eq('198.51.100.9', (string)($r['json']['data']['ip'] ?? ''), '两个头一致时取到真实客户端');
+
+    // 两个头矛盾：说明有一层没按模板覆盖，客户端伪造的那个漏到了后端。
+    // 此时两个都不用，退回 REMOTE_ADDR —— 退化成单桶，而不是"每个访客自选 IP"。
+    $r = call($h['base'], '/tools.php?action=ip', null, $tokH, 'GET', [
+        'X-Real-IP: 203.0.113.9',
+        'X-Forwarded-For: 198.51.100.10',
+    ]);
+    eq('conflict', (string)($r['json']['data']['source'] ?? ''), '两个头对不上时标 conflict');
+    eq('127.0.0.1', (string)($r['json']['data']['ip'] ?? ''), 'conflict 时退回 REMOTE_ADDR，不采信任何一个头');
+
+    echo "=== 客户端 IP（server I：显式不信任任何代理）===\n";
+    $i = startSite($root, 'ip-notrust', ['LIUYAO_TRUSTED_PROXIES' => '']);
+    $sites[] = $i;
+    $tokI = token($i['base']);
+    $r = call($i['base'], '/tools.php?action=ip', null, $tokI, 'GET', ['X-Real-IP: 198.51.100.7']);
+    eq('remote', (string)($r['json']['data']['source'] ?? ''), '可信列表为空时连回环都不信');
+    eq('127.0.0.1', (string)($r['json']['data']['ip'] ?? ''), '此时 ip 仍是 REMOTE_ADDR');
+    ok(($r['json']['data']['remote_trusted'] ?? null) === false, 'remote_trusted=false 能让运维看出没配');
 } finally {
     foreach ($sites as $site) {
         stopSite($site);

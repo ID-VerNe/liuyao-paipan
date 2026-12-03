@@ -64,7 +64,8 @@ class RequestGuard
             return ['ok' => false, 'error' => $verified['error'] ?? 'UNAUTHORIZED'];
         }
 
-        $ip = (string)($server['REMOTE_ADDR'] ?? 'unknown');
+        // IP 绑定取真实客户端 IP：否则反代后面所有会话都是同一个"IP"，绑定等于没有
+        $ip = ClientIp::ip($server);
         $ua = (string)($server['HTTP_USER_AGENT'] ?? '');
         $touch = $this->sessions->touch((int)$verified['sid'], $ip, $ua);
         if (!$touch['ok']) {
@@ -87,7 +88,7 @@ class RequestGuard
      */
     public function issue(array $server): array
     {
-        $ip = (string)($server['REMOTE_ADDR'] ?? 'unknown');
+        $ip = ClientIp::ip($server);
         $ua = (string)($server['HTTP_USER_AGENT'] ?? '');
 
         $existing = $this->authenticate($server);

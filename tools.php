@@ -36,6 +36,7 @@ require_once __DIR__ . '/autoloader.php';
 use LiuYao\Agent\KnowledgeBase;
 use LiuYao\Agent\PublicToolException;
 use LiuYao\Agent\ToolService;
+use LiuYao\Security\ClientIp;
 use LiuYao\Security\RequestGuard;
 
 /**
@@ -111,7 +112,7 @@ try {
     }
     $sid = (int)$auth['sid'];
     $sessions = $guard->sessions();
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = ClientIp::ip($_SERVER);
     $limits = $guard->quota()->limits();
     $maxBytes = max(1, (int)($limits['tool_payload_bytes'] ?? 2000000));
 
@@ -128,6 +129,28 @@ try {
                 'chunks' => (int)($stats['chunks'] ?? 0),
                 'terms' => (int)($stats['terms'] ?? 0),
                 'books' => count((array)($stats['books'] ?? [])),
+            ],
+        ]);
+    }
+
+    // 2b) 客户端 IP 自检（运维用）：反代装没装好，一眼就能看出来。
+    //     只回"服务端看到的你"，不含别人的信息；仍要令牌 + 分钟限流，免得变成免费探测口。
+    //     source=remote 且 remote 是 127.0.0.1 → 代理没把真实 IP 传下来，所有按 IP 的
+    //     限额都在全站共享一个桶（见 issue #46）。
+    if (($_GET['action'] ?? '') === 'ip') {
+        $minute = $guard->quota()->consumeToolMinuteIp($ip);
+        if (!$minute['ok']) {
+            tools_error(($minute['error'] ?? '') === 'STORAGE_UNAVAILABLE' ? 503 : 429, (string)($minute['error'] ?? 'RATE_LIMITED'), '请求过于频繁，请稍后再试');
+        }
+        $seen = ClientIp::from($_SERVER);
+        $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+        tools_reply(200, [
+            'ok' => true,
+            'data' => [
+                'ip' => $seen['ip'],
+                'source' => $seen['source'],
+                'remote' => $remote,
+                'remote_trusted' => ClientIp::isTrusted(ClientIp::clean($remote), ClientIp::config()),
             ],
         ]);
     }

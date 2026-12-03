@@ -23,6 +23,7 @@ require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\ChartTool;
 use LiuYao\Agent\PublicToolException;
+use LiuYao\Security\ClientIp;
 use LiuYao\Security\Quota;
 use LiuYao\Security\RequestGuard;
 
@@ -60,7 +61,8 @@ try {
     $quota = new Quota();
     $limits = $quota->limits();
     $maxBytes = max(1, (int)($limits['api_payload_bytes'] ?? 8192));
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    // 真实客户端 IP：只在 REMOTE_ADDR 是可信代理时才采用代理给的头（见 ClientIp）
+    $ip = ClientIp::ip($_SERVER);
 
     // 1) 每 IP 每分钟配额：放在读取 body 与排盘之前，超限不消耗任何算力。
     //    签发走单独的桶，避免共享出口里排盘把令牌续签挤掉。
