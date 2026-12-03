@@ -2,7 +2,6 @@
 
 namespace LiuYao\Agent;
 
-use LiuYao\Application\Service\NajiaService;
 use LiuYao\Domain\Constants\WuxingConst;
 
 /**
@@ -26,7 +25,6 @@ class ChartFacts
     private const ZHI = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
     private const CHANGSHENG = ['长生', '沐浴', '冠带', '临官', '帝旺', '衰', '病', '死', '墓', '绝', '胎', '养'];
     private const CHANGSHENG_START = ['金' => '巳', '木' => '亥', '火' => '寅', '水' => '申', '土' => '申'];
-    private const TRIGRAM_NAMES = ['☰' => '乾', '☱' => '兑', '☲' => '离', '☳' => '震', '☴' => '巽', '☵' => '坎', '☶' => '艮', '☷' => '坤'];
 
     private array $chart;
     private string $question;
@@ -54,7 +52,7 @@ class ChartFacts
         $this->gongWuxing = $chart['bengua']['wuxing'] ?? '';
         $this->monthZhi = $chart['yuejian'] ?? '';
         $this->dayZhi = $chart['richen'] ?? '';
-        $this->kong = $this->parseKong($chart['xunkong'] ?? '');
+        $this->kong = ChartTool::parseKong((string)($chart['xunkong'] ?? ''));
     }
 
     public static function elementOfBranch(string $zhi): string
@@ -80,12 +78,6 @@ class ChartFacts
     private function liuqinOf(string $element): string
     {
         return WuxingConst::LIUQIN_MAP[$this->gongWuxing][$element] ?? '未知';
-    }
-
-    private function parseKong(string $raw): array
-    {
-        preg_match_all('/[子丑寅卯辰巳午未申酉戌亥]/u', $raw, $m);
-        return $m[0] ?? [];
     }
 
     /**
@@ -443,11 +435,6 @@ class ChartFacts
     {
         $texts = [];
         $entries = [];
-        $bianUpper = $this->chart['biangua']['upperSymbol'] ?? '';
-        $bianLower = $this->chart['biangua']['lowerSymbol'] ?? '';
-        $bianUpper = self::TRIGRAM_NAMES[$bianUpper] ?? $bianUpper;
-        $bianLower = self::TRIGRAM_NAMES[$bianLower] ?? $bianLower;
-        $najia = new NajiaService();
         $shiYao = $this->shiIndex >= 0 ? ($this->yaos[$this->shiIndex] ?? null) : null;
 
         foreach ($this->yaos as $i => $y) {
@@ -488,16 +475,14 @@ class ChartFacts
             elseif ($rel === '受生') $text .= "，用神生此爻，力量外泄";
             elseif ($rel === '受克') $text .= "，用神克此爻，尚能制之";
 
-            $bianZhi = $najia->assignDizhi($bianUpper, $bianLower, $i);
-            if ($bianZhi && $bianZhi !== '未知地支') {
-                $bianWx = self::DIZHI_WUXING[$bianZhi] ?? '';
+            $bianZhi = $y['bianDizhi'] ?? '';
+            if ($bianZhi !== '' && $bianZhi !== '未知地支') {
+                $bianWx = $y['bianWuxing'] ?? self::DIZHI_WUXING[$bianZhi] ?? '';
+                $bianLiuqin = $y['bianLiuqin'] ?? $this->liuqinOf($bianWx);
+                $bianJin = $y['bianJin'] ?? '';
+                $bianKong = (bool)($y['bianKong'] ?? false);
                 $backRel = $this->relation($bianWx, $wx);
                 $toYong = $this->relation($bianWx, $yongElement);
-                $jin = '';
-                if ((WuxingConst::PROGRESSION_MAP[$dizhi] ?? '') === $bianZhi) $jin = '化进神';
-                elseif ((WuxingConst::PROGRESSION_MAP[$bianZhi] ?? '') === $dizhi) $jin = '化退神';
-                $bianKong = in_array($bianZhi, $this->kong, true);
-                $bianLiuqin = $this->liuqinOf($bianWx);
                 $bianXing = in_array($dizhi . $bianZhi, ['寅巳', '巳寅', '丑戌', '戌未', '未丑', '子卯', '卯子'], true) ? '相刑' : '';
 
                 $entry['bian'] = [
@@ -506,7 +491,7 @@ class ChartFacts
                     'liuqin' => $bianLiuqin,
                     'back_relation' => $backRel,
                     'to_yongshen' => $toYong,
-                    'jin' => $jin,
+                    'jin' => $bianJin,
                     'xing' => $bianXing,
                     'kong' => $bianKong,
                 ];
@@ -516,7 +501,7 @@ class ChartFacts
                 if ($backRel === '生') $text .= "，回头生本爻，力量增强";
                 elseif ($backRel === '克') $text .= "，回头克本爻，动而受挫";
                 elseif ($backRel === '受生') $text .= "，本爻生变爻，力量外泄";
-                if ($jin) $text .= "，{$jin}，力量" . ($jin === '化进神' ? '递增' : '递减');
+                if ($bianJin) $text .= "，{$bianJin}，力量" . ($bianJin === '化进神' ? '递增' : '递减');
                 if ($bianKong) $text .= "，变爻旬空，事虚待时";
                 if ($toYong === '生') $text .= "，变爻生用神";
                 elseif ($toYong === '克') $text .= "，变爻克用神";

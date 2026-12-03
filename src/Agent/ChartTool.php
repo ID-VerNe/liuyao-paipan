@@ -104,16 +104,18 @@ class ChartTool
         if (!empty($y['dayChong'])) $flags[] = '日冲';
         if (!empty($y['bianJin'])) $flags[] = $y['bianJin'];
         if (!empty($y['bianDizhi'])) $flags[] = '化' . $y['bianDizhi'] . ($y['bianWuxing'] ?? '') . '(' . ($y['bianLiuqin'] ?? '') . ')';
-        if (!empty($y['bianKong'])) $flags[] = '变空';
+        if (!empty($y['bianKong'])) $flags[] = '变爻旬空';
         return $flags ? ' [' . implode(' ', $flags) . ']' : '';
     }
 
-    private static function isClash(string $a, string $b): bool
+    /**
+     * 从旬空串提取地支，兼容「寅 卯」「寅卯」「(寅 卯)」等格式。
+     * @return string[]
+     */
+    public static function parseKong(string $raw): array
     {
-        return $a !== '' && $b !== '' && (
-            (WuxingConst::CLASH_PAIRS[$a] ?? '') === $b
-            || (WuxingConst::CLASH_PAIRS[$b] ?? '') === $a
-        );
+        preg_match_all('/[子丑寅卯辰巳午未申酉戌亥]/u', $raw, $m);
+        return $m[0] ?? [];
     }
 
     private static function serialize($result, array $coinValues): array
@@ -164,7 +166,7 @@ class ChartTool
         $dayZhi = $result->divination_day_ganzhi
             ? $timeInfoService->getDayZhi($result->divination_day_ganzhi)
             : '';
-        $kongZhi = array_values(array_filter(preg_split('/[\s]+/u', (string)$result->xunkong) ?: []));
+        $kongZhi = self::parseKong((string)$result->xunkong);
         $najiaService = new NajiaService();
         $wuxingService = new WuxingService();
         $liuqinService = new LiuqinService();
@@ -179,8 +181,8 @@ class ChartTool
             elseif ($result->bengua->ying_yao_index === $i) $shiYing = '应';
 
             $dizhi = $yao->dizhi ?? '';
-            $monthPo = $monthZhi !== '' && self::isClash($dizhi, $monthZhi);
-            $dayChong = $dayZhi !== '' && self::isClash($dizhi, $dayZhi);
+            $monthPo = $monthZhi !== '' && $wuxingService->isLiuChong($dizhi, $monthZhi);
+            $dayChong = $dayZhi !== '' && $wuxingService->isLiuChong($dizhi, $dayZhi);
 
             $bianDizhi = '';
             $bianWuxing = '';

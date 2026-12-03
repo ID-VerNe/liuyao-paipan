@@ -5,6 +5,7 @@
 require_once __DIR__ . '/../autoloader.php';
 
 use LiuYao\Application\LiuYaoService;
+use LiuYao\Application\Service\WuxingService;
 use LiuYao\Agent\ChartTool;
 use LiuYao\Agent\ChartFacts;
 
@@ -43,15 +44,20 @@ check($chart['yaos'][0]['monthPo'] === true && $chart['yaos'][0]['dayChong'] ===
 check($chart['yaos'][1]['kong'] === true && $chart['yaos'][5]['kong'] === true, '二爻/六爻卯木旬空');
 check($chart['yaos'][2]['bianDizhi'] === '辰' && $chart['yaos'][2]['bianJin'] === '化进神', '三爻丑土动化辰土（化进神）');
 
-$clash = new ReflectionMethod(ChartTool::class, 'isClash');
-$clash->setAccessible(true);
-check($clash->invoke(null, '午', '子') === true && $clash->invoke(null, '子', '午') === true, '月破/日冲按双向六冲判断');
+$wuxing = new WuxingService();
+check($wuxing->isLiuChong('午', '子') === true && $wuxing->isLiuChong('子', '午') === true, '六冲按 WuxingService 双向判断');
+
+check(ChartTool::parseKong('寅 卯') === ['寅', '卯'], '旬空解析：空格格式');
+check(ChartTool::parseKong('寅卯') === ['寅', '卯'], '旬空解析：无空格格式');
+check(ChartTool::parseKong('(寅 卯)') === ['寅', '卯'], '旬空解析：括号格式');
 
 $facts = (new ChartFacts($chart, '中午吃什么', '饮食'))->build();
 $ws = implode('；', $facts['wangshuai']['items']);
 check(str_contains($ws, '飞破伏出'), 'facts 输出飞神月破日冲→飞破伏出');
 check($facts['yongshen']['mode'] === '伏藏', '用神妻财伏藏');
 check($facts['dongbian']['entries'][0]['chong_shi'] === true, '三爻丑土动冲世未土');
+$bian = $facts['dongbian']['entries'][0]['bian'] ?? [];
+check(($bian['dizhi'] ?? '') === '辰' && ($bian['liuqin'] ?? '') === '兄弟' && ($bian['jin'] ?? '') === '化进神' && ($bian['kong'] ?? null) === false, 'facts 变爻直接读取 ChartTool 字段');
 $fushenShen = array_values(array_filter($facts['fushen_all'], fn($f) => $f['dizhi'] === '申'))[0] ?? [];
 check(!empty($fushenShen['fushen_day_hai']), '伏神申金与日辰亥相害');
 check(str_contains(implode('；', $facts['lines']['定应期']), '即时择选'), '即时饮食问题不取远期应期');

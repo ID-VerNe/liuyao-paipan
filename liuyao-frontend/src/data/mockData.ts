@@ -46,4 +46,3 @@ export const NAV_ITEMS = [
 
 export const YAO_POSITIONS = ['初爻', '二爻', '三爻', '四爻', '五爻', '六爻'] as const;
 
-export const TABLE_HEADERS = ['爻位', '世应', '动静', '爻象', '六神', '地支', '五行', '六亲', '日建长生', '变爻', '空破', '伏神'] as const;

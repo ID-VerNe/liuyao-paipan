@@ -328,29 +328,16 @@ echo "\n";
 // ==========================================
 echo "--- 测试14: 三合局 ---\n";
 
-// 2026-07-30 甲申日，日支=申
-// 月建：2026-07-30 月支=未（丙午月）
-// 乾为天变巽为风：初爻子(动)，四爻午(动)
-// 动爻有子、午，结合日支申：申子辰水局，有申(日)和子(动爻)，缺辰
-// 动爻有午，结合月支未：寅午戌火局，有午(动爻)和寅(二爻)，缺戌
-// 所以没有完整三合局
-
-// 构建一个明确的三合局：
-// 用水火既济（坎宫）：上坎下离
-// 需要动爻中有子、辰（结合日支申组成申子辰水局）
-// 水火既济上坎下离，初爻离卯，二爻离丑，三爻离亥，四爻坎申，五爻坎戌，上爻坎子
-// 需要动爻：初爻(卯)不是子，不行
-// 简化：用坎为水（上坎下坎），初爻寅，二爻辰，三爻午，四爻申，五爻戌，上爻子
-// 动爻二爻辰(老阳)，上爻子(老阳)，日支申 → 申子辰水局，日辰引动
-$result_sanhe = $service->performLiuyaoDivination([7, 9, 7, 7, 7, 9], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+// 2026-07-09 乙未月、甲申日，日支=申
+// 坎为水：初爻寅、二爻辰、三爻午、四爻申、五爻戌、上爻子
+// 二爻辰（老阳）、上爻子（老阴）动，日支申引动 → 申子辰水局
+$result_sanhe = $service->performLiuyaoDivination([8, 9, 8, 8, 7, 6], new DateTime('2026-07-09 12:00:00', new DateTimeZone('Asia/Shanghai')));
 echo "  本卦: {$result_sanhe->bengua->text}\n";
 echo "  月支: " . mb_substr($result_sanhe->divination_month_ganzhi, 1, 1) . "\n";
 echo "  日支: " . mb_substr($result_sanhe->divination_day_ganzhi, 1, 1) . "\n";
-if ($result_sanhe->sanhe_info !== null) {
-    echo "  三合局: {$result_sanhe->sanhe_info['name']}, trigger: {$result_sanhe->sanhe_info['trigger']}\n";
-} else {
-    echo "  无三合局\n";
-}
+assert_eq('坎为水', $result_sanhe->bengua->text, '三合局用例本卦=坎为水');
+assert_eq('申子辰水局', $result_sanhe->sanhe_info['name'] ?? null, '二爻辰+上爻子+日辰申成申子辰水局');
+assert_eq('日辰', $result_sanhe->sanhe_info['trigger'] ?? null, '三合局由日辰申引动');
 
 // 检查动爻
 echo "  动爻地支: ";
