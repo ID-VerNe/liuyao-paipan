@@ -104,7 +104,16 @@ class ChartTool
         if (!empty($y['dayChong'])) $flags[] = '日冲';
         if (!empty($y['bianJin'])) $flags[] = $y['bianJin'];
         if (!empty($y['bianDizhi'])) $flags[] = '化' . $y['bianDizhi'] . ($y['bianWuxing'] ?? '') . '(' . ($y['bianLiuqin'] ?? '') . ')';
+        if (!empty($y['bianKong'])) $flags[] = '变空';
         return $flags ? ' [' . implode(' ', $flags) . ']' : '';
+    }
+
+    private static function isClash(string $a, string $b): bool
+    {
+        return $a !== '' && $b !== '' && (
+            (WuxingConst::CLASH_PAIRS[$a] ?? '') === $b
+            || (WuxingConst::CLASH_PAIRS[$b] ?? '') === $a
+        );
     }
 
     private static function serialize($result, array $coinValues): array
@@ -170,8 +179,8 @@ class ChartTool
             elseif ($result->bengua->ying_yao_index === $i) $shiYing = '应';
 
             $dizhi = $yao->dizhi ?? '';
-            $monthPo = $monthZhi !== '' && (WuxingConst::CLASH_PAIRS[$dizhi] ?? '') === $monthZhi;
-            $dayChong = $dayZhi !== '' && (WuxingConst::CLASH_PAIRS[$dizhi] ?? '') === $dayZhi;
+            $monthPo = $monthZhi !== '' && self::isClash($dizhi, $monthZhi);
+            $dayChong = $dayZhi !== '' && self::isClash($dizhi, $dayZhi);
 
             $bianDizhi = '';
             $bianWuxing = '';

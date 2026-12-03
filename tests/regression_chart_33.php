@@ -43,6 +43,10 @@ check($chart['yaos'][0]['monthPo'] === true && $chart['yaos'][0]['dayChong'] ===
 check($chart['yaos'][1]['kong'] === true && $chart['yaos'][5]['kong'] === true, '二爻/六爻卯木旬空');
 check($chart['yaos'][2]['bianDizhi'] === '辰' && $chart['yaos'][2]['bianJin'] === '化进神', '三爻丑土动化辰土（化进神）');
 
+$clash = new ReflectionMethod(ChartTool::class, 'isClash');
+$clash->setAccessible(true);
+check($clash->invoke(null, '午', '子') === true && $clash->invoke(null, '子', '午') === true, '月破/日冲按双向六冲判断');
+
 $facts = (new ChartFacts($chart, '中午吃什么', '饮食'))->build();
 $ws = implode('；', $facts['wangshuai']['items']);
 check(str_contains($ws, '飞破伏出'), 'facts 输出飞神月破日冲→飞破伏出');
