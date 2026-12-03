@@ -49,6 +49,11 @@ class Quota
             'tool_payload_bytes' => self::envInt('LIUYAO_MAX_TOOL_PAYLOAD_BYTES', 2000000),
             'api_req_min_ip' => self::envInt('LIUYAO_MAX_API_REQ_PER_MIN_IP', 120),
             'api_payload_bytes' => self::envInt('LIUYAO_MAX_API_PAYLOAD_BYTES', 8192),
+            // 并发槽位：限的是"同时在跑几个上游请求"，不是"一分钟几次"。
+            // 只限 QPS 挡不住长请求——set_time_limit(240) 下一个请求就能占住一个 worker。
+            'llm_conc_ip' => self::envInt('LIUYAO_MAX_LLM_CONCURRENCY_IP', 1),
+            'llm_conc_global' => self::envInt('LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL', 3),
+            'llm_slot_ttl' => self::envInt('LIUYAO_LLM_SLOT_TTL', 300),
         ];
         $this->limits = array_merge($defaults, $overrides);
     }
@@ -341,6 +346,106 @@ class Quota
             return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         }
         return $result;
+    }
+
+    /**
+     * 抢一个并发槽位。
+     *
+     * 与 `consumeHourly` 的"数次数"不同，这里数的是**同时在跑的个数**：`limit` 个槽位
+     * 全被占住时直接拒绝，直到有人释放或者槽位过期。治的是"一个请求占一个 worker、
+     * 十来个请求就把 php-fpm 池吃光"这种可用性问题（`/api.php` 排盘也会跟着无响应）。
+     *
+     * 槽位带 `ttlSeconds` 过期：进程被 `kill -9` 或面板超时硬切时 `finally` 不会执行，
+     * 没有过期回收就会永久少一个槽位，几次崩溃之后这个维度就废了。
+     *
+     * `limit <= 0` 表示不限（与 token 预算的 `0 = 不限` 语义一致）。
+     *
+     * @return array{ok: bool, error?: string, slot?: string, holders?: int}
+     */
+    public function acquireSlot(string $name, int $limit, int $ttlSeconds): array
+    {
+        if ($limit <= 0) {
+            return ['ok' => true, 'slot' => '', 'holders' => 0];
+        }
+        $ttl = max(30, $ttlSeconds);
+        $slot = bin2hex(random_bytes(8));
+        // 默认拒绝：拿不到锁/写不了文件时 fail-closed，与其它配额同向
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        $data = Storage::updateJson($this->file('slots-' . $name), function (array $d) use ($limit, $ttl, $slot, &$result): array {
+            $now = time();
+            $holders = [];
+            foreach ((array)($d['holders'] ?? []) as $entry) {
+                $id = (string)($entry['id'] ?? '');
+                $at = (int)($entry['at'] ?? 0);
+                if ($id === '' || $at <= 0 || $at <= $now - $ttl) {
+                    continue;
+                }
+                $holders[] = ['id' => $id, 'at' => $at];
+            }
+            if (count($holders) >= $limit) {
+                $d['holders'] = $holders;
+                $result = ['ok' => false, 'error' => 'CONCURRENCY_LIMITED', 'holders' => count($holders)];
+                return $d;
+            }
+            $holders[] = ['id' => $slot, 'at' => $now];
+            $d['holders'] = $holders;
+            $result = ['ok' => true, 'slot' => $slot, 'holders' => count($holders)];
+            return $d;
+        }, true);
+        if ($data === null) {
+            return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        }
+        return $result;
+    }
+
+    /**
+     * 释放槽位。**必须幂等**：正常路径走 `finally`，进程被 `exit` 打断时走 shutdown 钩子，
+     * 两边可能各调一次；删不到不算错（可能已经过期被回收了）。
+     */
+    public function releaseSlot(string $name, string $slot): void
+    {
+        if ($slot === '') {
+            return;
+        }
+        $ok = Storage::updateJson($this->file('slots-' . $name), function (array $d) use ($slot): array {
+            $holders = [];
+            foreach ((array)($d['holders'] ?? []) as $entry) {
+                $id = (string)($entry['id'] ?? '');
+                if ($id === '' || $id === $slot) {
+                    continue;
+                }
+                $holders[] = ['id' => $id, 'at' => (int)($entry['at'] ?? 0)];
+            }
+            $d['holders'] = $holders;
+            return $d;
+        });
+        if ($ok === null) {
+            // 释放失败不阻断请求：槽位会在 TTL 后自动回收
+            error_log('liuyao: 并发槽位释放失败（' . $name . '），将在 TTL 后回收');
+        }
+    }
+
+    /** 当前占用数（不含已过期），只用于自检/测试，不参与判定。 */
+    public function slotHolders(string $name, int $ttlSeconds): int
+    {
+        $path = $this->file('slots-' . $name);
+        if (!is_file($path)) {
+            return 0;
+        }
+        $data = json_decode((string)@file_get_contents($path), true);
+        if (!is_array($data)) {
+            return 0;
+        }
+        $now = time();
+        $ttl = max(30, $ttlSeconds);
+        $count = 0;
+        foreach ((array)($data['holders'] ?? []) as $entry) {
+            $at = (int)($entry['at'] ?? 0);
+            if ($at > 0 && $at > $now - $ttl) {
+                $count++;
+            }
+        }
+        return $count;
     }
 
     private function bumpTokens(string $file, int $tokens): void

@@ -238,6 +238,23 @@ GET /tools.php?action=ip        （需要 X-Liuyao-Token）
 
 这个端点仍要令牌 + 每分钟限流，不是开放探测口；它只回"服务端看到的你自己"。
 
+### 7.2 并发槽位（`LIUYAO_MAX_LLM_CONCURRENCY_*`）
+
+`/llm.php` 原来只限"每 IP 每小时 60 次"，但那是**次数**，不是**同时在跑几个**。一个请求最长可以占 240 秒（`set_time_limit(240)` + 上游 `CURLOPT_TIMEOUT`），十几个并发就能把 php-fpm 池占满，这时候连 `/api.php` 排盘都会无响应——用户看到的是"整站挂了"，而不是"模型很慢"。
+
+并发槽位（默认每 IP 1、全局 3）就是挡这个的：
+
+```text
+LIUYAO_MAX_LLM_CONCURRENCY_IP=1        # 同一个人不该同时开两路长生成
+LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL=3    # 留余量给正常用户，同时保证 worker 不被吃光
+LIUYAO_LLM_SLOT_TTL=300                # 槽位过期回收（要大于 set_time_limit）
+```
+
+- 抢不到时回 **429**：每 IP 满 → `CONCURRENCY_LIMITED`；全局满 → `SERVER_BUSY`，都带 `Retry-After: 5`。前端只会把它显示成一句"稍后重试"，**不会**自动降级成规则稿，所以别指望限流时还有结果。
+- `0` 表示该维度不限（与其它配额一致）。
+- 槽位在正常结束与 `exit`/进程被硬切两侧都会释放（`finally` + `register_shutdown_function`，且释放是幂等的）；`TTL` 是最后一道保险，避免崩溃几次之后这个维度永久少槽。
+- 调这一层时别把 `LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL` 设得比 php-fpm 的 worker 数还大——那样它挡不住真正的瓶颈。
+
 ## 8. 已排除的旧文件
 
 部署包**不包含**旧单轮 `agent.php`。新前端只使用 `/api.php`（会话令牌 + 排盘）、`tools.php`（Agent 工具）、`llm.php`（模型调用）；前端代码里也没有任何地方再引用 `agent.php?action=plan`（原来的 `useInterpret.ts` 及其 Vite 代理均已删除）。

@@ -8,7 +8,9 @@
  *
  * 认证：X-Liuyao-Token（由 /api.php?action=session 签发），服务端校验 HMAC 签名、
  *       会话过期与 IP/UA 绑定；不再存在“无 Origin 直接放行”的匿名通道。
- * 配额：每 session 请求数、每 IP 小时请求数、每 IP 日 token、全局日 token。
+ * 配额：每 session 请求数、每 IP 小时请求数、每 IP 日 token、全局日 token，
+ *       以及**并发槽位**（每 IP / 全局各一档）——最后这条限的是"同时在跑几个"，
+ *       只限次数挡不住一个 240 秒的长请求占住 worker。
  * 上限：消息条数/长度、工具数量与白名单；输出 token 由服务端封顶，客户端传的无效。
  * 传输：只支持非流式，stream:true 直接拒绝（避免长连接占满 PHP worker）。
  *
@@ -115,11 +117,56 @@ if (!$valid['ok']) {
     llm_reply_error(400, (string)($valid['error'] ?? 'BAD_REQUEST'), (string)($valid['message'] ?? ''));
 }
 
-// 5) 预算：原子预留（检查 + 计入在同一把锁里），请求结束后按实际 usage 结算
+// 5) 并发槽位：限"同时在跑几个上游请求"。
+//    只限次数挡不住长请求——set_time_limit(240) 下一个请求就能占住一个 worker，
+//    十来个并发就把 php-fpm 池吃光，连 /api.php 排盘都会跟着无响应（issue #41）。
+//    放在预算预留之前：抢不到槽就直接退出，不必再退预算。
+$concIp = (int)($limits['llm_conc_ip'] ?? 1);
+$concGlobal = (int)($limits['llm_conc_global'] ?? 3);
+$slotTtl = max(30, (int)($limits['llm_slot_ttl'] ?? 300));
+
+$heldSlots = [];
+$releaseSlots = static function () use (&$heldSlots, $guard): void {
+    foreach ($heldSlots as $slotName => $slotId) {
+        $guard->quota()->releaseSlot((string)$slotName, (string)$slotId);
+    }
+    $heldSlots = [];
+};
+// llm_reply_error() 用的是 exit，而 exit **不会**执行 finally；进程被硬切时也一样。
+// 所以释放除了 finally 之外还要挂一层 shutdown 钩子，releaseSlot 本身是幂等的。
+register_shutdown_function($releaseSlots);
+
+$ipSlot = $guard->quota()->acquireSlot('llm-ip', $concIp, $slotTtl);
+if (!$ipSlot['ok']) {
+    if ((string)($ipSlot['error'] ?? '') === 'STORAGE_UNAVAILABLE') {
+        llm_reply_error(503, 'STORAGE_UNAVAILABLE', '服务暂时不可用，请稍后再试');
+    }
+    header('Retry-After: 5');
+    llm_reply_error(429, 'CONCURRENCY_LIMITED', '已有一次解卦正在进行，请等它结束再试');
+}
+if ((string)($ipSlot['slot'] ?? '') !== '') {
+    $heldSlots['llm-ip'] = (string)$ipSlot['slot'];
+}
+
+$globalSlot = $guard->quota()->acquireSlot('llm-global', $concGlobal, $slotTtl);
+if (!$globalSlot['ok']) {
+    $releaseSlots();
+    if ((string)($globalSlot['error'] ?? '') === 'STORAGE_UNAVAILABLE') {
+        llm_reply_error(503, 'STORAGE_UNAVAILABLE', '服务暂时不可用，请稍后再试');
+    }
+    header('Retry-After: 5');
+    llm_reply_error(429, 'SERVER_BUSY', '当前解卦请求较多，请稍后再试');
+}
+if ((string)($globalSlot['slot'] ?? '') !== '') {
+    $heldSlots['llm-global'] = (string)$globalSlot['slot'];
+}
+
+// 6) 预算：原子预留（检查 + 计入在同一把锁里），请求结束后按实际 usage 结算
 //    拍脑袋的“先检查再用”在并发下会一起放行，这里换成 reserve → 请求 → settle。
 $estimate = (int)($valid['estimated_tokens'] ?? ((int)ceil(((int)($valid['chars'] ?? 0)) / 4) + 512));
 $budget = $guard->quota()->reserveBudget($ip, $estimate);
 if (!$budget['ok']) {
+    $releaseSlots();
     $error = (string)($budget['error'] ?? 'IP_BUDGET_EXCEEDED');
     if ($error === 'BUDGET_EXHAUSTED') {
         llm_reply_error(503, $error, '本地全局日 token 预算已用尽，请稍后再试（不是模型账户额度）');
@@ -148,5 +195,8 @@ if ($usage <= 0) {
 }
 $guard->quota()->settleReservation($reservation, $usage);
 $guard->sessions()->addTokens($sid, $usage);
+// 成功路径也显式释放：别把回收完全指望 shutdown 钩子（那会让槽位的释放时机
+// 拖到响应发送之后，并发场景下白白少一个可用槽位）
+$releaseSlots();
 
 echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

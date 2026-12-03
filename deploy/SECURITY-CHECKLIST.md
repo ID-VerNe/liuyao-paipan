@@ -138,3 +138,10 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
     **中间还有一跳代理时**，`$remote_addr` 是那一跳的地址而不是客户端，内层只能**转发**外层写好的值（`proxy_set_header X-Real-IP $http_x_real_ip;`），并把中间跳地址加进 `LIUYAO_TRUSTED_PROXIES`。每层都写 `$remote_addr` 时，两个头会变成同一个中间跳地址：该地址在可信列表里 → `conflict`（同机两级就是这种）；不在里面 → **不报错**，只是所有人塌缩成"中间跳"一个桶（`source=real_ip`）。详见 `deploy/DEPLOY.md` 7.1。
     **怎么确认配好了**：`GET /tools.php?action=ip`（要带令牌），**先看 `ip`**——不像内网/回环的公网地址在单跳代理下就算通；`ip` 仍是 `127.0.0.1` 且 `remote_trusted=true` 说明代理没传头；`source=conflict` 说明两个头对不上（已退回 `REMOTE_ADDR`，不放行但没区分度，应纳入监控）；`remote_trusted=false` 说明信任列表没把代理地址算进去（含 `REMOTE_ADDR` 呈成 `::ffff:127.0.0.1` 的双栈形态）。有中间跳代理时"看 ip 是不是公网"会误判，**可靠做法是拿两种出口对比**（手机热点 vs 家宽，两次 `ip` 必须不同且各等于自己的真实出口）。`source` 共五种取值，含义见 `deploy/DEPLOY.md` 7.1。
     **不要为了"让它动"就把 `LIUYAO_TRUSTED_PROXIES` 设成 `0.0.0.0/0`**：那等于相信任何客户端自己写的 `X-Real-IP`，洞与"两个头都没覆盖"是同一个（`X-Real-IP` 单值即采信），只是细节不完全等价——把整条 XFF 链都当可信会让伪造 XFF 失效，伪造 `X-Real-IP` 仍然生效。总之比单桶糟得多。
+11. **`/llm.php` 在成本维度上仍是"公开的通用代理"，这次只堵住了最硬的一环**（#41）：令牌是**匿名自助签发**的（`GET /api.php?action=session` 不要任何身份），所以"换张令牌再让服务端用自己的 key 回答任意问题"仍然只要两个请求。这次做到的是：
+    - **并发槽位**（`LIUYAO_MAX_LLM_CONCURRENCY_IP=1` / `LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL=3` / `LIUYAO_LLM_SLOT_TTL=300`）：挡住"十来个并发长请求占满 worker、连排盘都不响应"这种可用性故障。它**不减少**总成本，只防一次打瘫；抢不到回 429 `CONCURRENCY_LIMITED`（每 IP）或 `SERVER_BUSY`（全局）+ `Retry-After: 5`。
+    - 预算已经是 `reserveBudget → 上游 → settleReservation` 按真实 usage 结算，但**默认 `0 = 不限`**，不设就是没有上限。
+    **仍然敞着的三件事**（都不是代码能单独解决的）：
+    - **缺少真身份门槛**：要堵住"白嫖"必须有一次性 challenge / Turnstile 之类的外部验证，本次没接。
+    - **`system` 由客户端决定**：`liuyao-frontend/src/agent/loop.ts` 按 `skills/liuyao/SKILL.md` 组装后当 `role:"system"` 发上来（`loop.ts:131/198/251/333`）。服务端"拒绝 system"会直接把产品打挂；"静默丢弃"会让模型失去全部解卦规则，而且失败方式是"答得不对"而不是报错，排查成本极高。真正的修法是把提示词组装搬到服务端（客户端只传对话），属跨前后端重构，单独排期。所以"只能解卦"这个约束目前**只来自提示词，不来自服务端**。
+    - **日预算默认关闭**：`LIUYAO_MAX_TOKENS_PER_IP_DAY` / `LIUYAO_MAX_TOKENS_GLOBAL_DAY` 必须由部署者显式设置（参考 `2000000`），否则本地没有任何成本刹车，只能靠网关侧日预算（C 段）。
