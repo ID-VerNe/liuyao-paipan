@@ -172,6 +172,49 @@ $cfgParent = cfgOf($agentParent);
 eq('https://parent-dir.example.com/v1', $cfgParent['base_url'], '根上一级的配置文件生效');
 @unlink(dirname($parentRoot) . '/agent-config.local.php');
 
+echo "=== 旧入口不得回到仓库或部署包 ===\n";
+$repoRoot = dirname(__DIR__);
+ok(!is_file($repoRoot . '/agent.php'), '仓库根没有 agent.php');
+// 递归 + 大小写不敏感 + 认 agent.php.bak 这类后缀：glob 在 Windows 下大小写敏感、
+// 只扫一层、`*.php` 匹配不到 `agent.php.bak`，三种漏法都实测过。
+$agentEntries = static function (string $dir): array {
+    if (!is_dir($dir)) {
+        return [];
+    }
+    $found = [];
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($it as $file) {
+        if (!$file->isFile()) {
+            continue;
+        }
+        $name = strtolower($file->getFilename());
+        // agent-config* 是配置模板，不是入口
+        if (str_starts_with($name, 'agent-config')) {
+            continue;
+        }
+        // agent.php / agent.php.bak / agent-x.php / agent_x.php 都要抓
+        if (preg_match('/^agent[\w.-]*\.php(\.[\w.-]+)?$/', $name) !== 1) {
+            continue;
+        }
+        $found[] = str_replace('\\', '/', substr($file->getPathname(), strlen($dir) + 1));
+    }
+    sort($found);
+    return $found;
+};
+ok(is_dir($repoRoot . '/deploy'), 'deploy 目录存在（否则下面的 deploy 断言会空跑）');
+eq([], $agentEntries($repoRoot), '仓库根没有 agent*.php 入口');
+// deploy/ 是版本控制的，必须无条件断言：把这条塞进 public_html 的存在性判断里，
+// 就等于在干净 checkout（public_html 是构建产物、被 .gitignore 忽略）上静默失效。
+eq([], $agentEntries($repoRoot . '/deploy'), 'deploy 目录里没有 agent*.php 入口');
+if (is_dir($repoRoot . '/deploy/public_html')) {
+    eq([], $agentEntries($repoRoot . '/deploy/public_html'), '部署包 public_html 里没有 agent*.php');
+} else {
+    echo "  [SKIP] deploy/public_html 不存在（构建产物，不随仓库分发）\n";
+}
+
 echo "========================================\n";
 echo "  通过: {$pass}\n";
 echo "  失败: {$fail}\n";

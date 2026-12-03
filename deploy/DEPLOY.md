@@ -12,7 +12,7 @@
 - PHP **8.1+**（代码使用 `match`、typed properties、`str_starts_with`）
 - 扩展：`curl`、`mbstring`、`openssl`、`json`
 - Apache + `.htaccess`（`mod_rewrite` 推荐）；如果站点是纯 Nginx，需要把 `.htaccess` 的规则改写到 Nginx 配置
-- 可写目录（会话、配额、密钥文件），位置由 `LIUYAO_SEC_DIR` 指定，**必须在 Web 根之外**（默认 `sys_get_temp_dir()/liuyao-sec`；指向 Web 根内会直接报错）
+- 可写目录（会话、配额、密钥文件），位置由 `LIUYAO_SEC_DIR` 指定，**必须在 Web 根之外**（默认 `sys_get_temp_dir()/liuyao-sec`；指向 Web 根内会直接报错）。**线上必须显式设置**：共享主机的 `/tmp` 是同机多账户共享的，目录会以 `0700`、文件以 `0600` 创建，所以风险不是"被读到"，而是①别的账户抢先建同名目录/软链（预创建抢占）②`/tmp` 清理器把 `session-secret.key` 删掉，导致所有会话一起失效。建议 `/home/USER/liuyao-sec`（`0700`）
 - 上传后目录建议：`755`；文件：`644`
 
 ## 2. 上传
@@ -97,6 +97,8 @@ https://你的域名/agent.php           -> 404
 ```
 
 如果站点是纯 Nginx 或 `.htaccess` 不生效，必须在主机面板里对上述路径加 deny 规则，不能只依赖文件权限。
+
+顺手把 `server_tokens off;` 打开：默认响应头里的 `Server: openresty/1.x.x` 会把反代版本报给扫描器（本次渗透的记录里就带着这一条）。
 
 ## 5. 冒烟测试
 
