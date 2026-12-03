@@ -63,9 +63,9 @@ $TRIGRAM_VALUES = [
     '兑' => [1, 1, 0],
 ];
 
-// 爻值到coin值（静爻）
+// 爻值到 coin 值（静爻）：阳=少阳7，阴=少阴8
 function valueToCoin($val) {
-    return $val === 1 ? 8 : 7; // 阳=少阳, 阴=少阴
+    return $val === 1 ? 7 : 8;
 }
 
 // 构建预期纳甲

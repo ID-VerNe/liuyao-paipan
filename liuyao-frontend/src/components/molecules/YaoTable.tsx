@@ -5,7 +5,20 @@ export interface YaoTableProps {
   readonly yaos: readonly YaoDetail[];
 }
 
-const TABLE_HEADERS = ['爻位', '世应', '动静', '爻象', '六神', '地支', '五行', '六亲', '自坐长生', '伏神'] as const;
+const TABLE_HEADERS = ['爻位', '世应', '动静', '爻象', '六神', '地支', '五行', '六亲', '日建长生', '变爻', '空破', '伏神'] as const;
+
+function specialTags(yao: YaoDetail): readonly string[] {
+  const tags: string[] = [];
+  if (yao.kong) tags.push('旬空');
+  if (yao.monthPo) tags.push('月破');
+  if (yao.dayChong) tags.push('日冲');
+  return tags;
+}
+
+function bianText(yao: YaoDetail): string {
+  if (!yao.bianDizhi) return '--';
+  return `${yao.bianLiuqin ?? ''}${yao.bianDizhi}${yao.bianWuxing ?? ''}`;
+}
 
 function YaoCard({ yao }: { readonly yao: YaoDetail }) {
   const moving = yao.isMoving;
@@ -46,7 +59,7 @@ function YaoCard({ yao }: { readonly yao: YaoDetail }) {
 
       <div className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-border/60 pt-2 text-xs">
         <span>
-          <span className="text-text-muted">自坐长生 </span>
+          <span className="text-text-muted" title="以本爻五行对日支，仅作辅助">日建长生 </span>
           <strong className="font-semibold">{yao.shiErGong}</strong>
         </span>
         <span>
@@ -56,6 +69,24 @@ function YaoCard({ yao }: { readonly yao: YaoDetail }) {
           </strong>
         </span>
       </div>
+
+      {(yao.bianDizhi || specialTags(yao).length > 0) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2 text-xs">
+          {yao.bianDizhi && (
+            <span>
+              <span className="text-text-muted">变爻 </span>
+              <strong className="font-semibold text-primary">{bianText(yao)}</strong>
+              {yao.bianJin && <span className="ml-1 text-text-secondary">{yao.bianJin}</span>}
+            </span>
+          )}
+          {specialTags(yao).map((tag) => (
+            <span key={tag} className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">
+              {tag}
+            </span>
+          ))}
+          {yao.bianKong && <span className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">变爻旬空</span>}
+        </div>
+      )}
     </article>
   );
 }
@@ -73,7 +104,7 @@ export default function YaoTable({ yaos }: YaoTableProps) {
       </div>
 
       <div className="hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-        <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+        <table className="w-full min-w-[960px] border-collapse text-left text-sm">
           <caption className="sr-only">六爻详情</caption>
           <thead>
             <tr className="border-b border-border bg-background">
@@ -111,7 +142,35 @@ export default function YaoTable({ yaos }: YaoTableProps) {
                   <td className="px-1.5 py-3 lg:px-2 text-center font-medium">{yao.dizhi}</td>
                   <td className="px-1.5 py-3 lg:px-2 text-center font-medium">{yao.wuxing}</td>
                   <td className="px-1.5 py-3 lg:px-2 text-center font-medium">{yao.liuqin}</td>
-                  <td className="whitespace-nowrap px-1.5 py-3 lg:px-2 text-center font-medium">{yao.shiErGong}</td>
+                  <td className="whitespace-nowrap px-1.5 py-3 lg:px-2 text-center font-medium" title="以本爻五行对日支，仅作辅助">{yao.shiErGong}</td>
+                  <td className="px-1.5 py-3 lg:px-2 text-center">
+                    {yao.bianDizhi ? (
+                      <span className="whitespace-nowrap">
+                        <span className="font-semibold text-primary">{bianText(yao)}</span>
+                        {yao.bianJin && <span className="ml-1 text-xs text-text-secondary">{yao.bianJin}</span>}
+                      </span>
+                    ) : (
+                      <span className="text-text-muted">--</span>
+                    )}
+                  </td>
+                  <td className="px-1.5 py-3 lg:px-2 text-center">
+                    {specialTags(yao).length > 0 || yao.bianKong ? (
+                      <span className="flex flex-wrap items-center justify-center gap-1">
+                        {specialTags(yao).map((tag) => (
+                          <span key={tag} className="rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[11px] font-medium text-amber-800">
+                            {tag}
+                          </span>
+                        ))}
+                        {yao.bianKong && (
+                          <span className="rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[11px] font-medium text-amber-800">
+                            变空
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-text-muted">--</span>
+                    )}
+                  </td>
                   <td className={`px-1.5 py-3 lg:px-2 text-center ${
                     yao.fushen === '--' ? 'font-medium text-text-muted' : 'font-semibold text-primary'
                   }`}>

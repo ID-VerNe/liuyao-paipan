@@ -9,6 +9,14 @@ export interface YaoDetail {
   readonly liuqin: string;
   readonly shiErGong: string;
   readonly fushen: string;
+  readonly kong?: boolean;
+  readonly monthPo?: boolean;
+  readonly dayChong?: boolean;
+  readonly bianDizhi?: string;
+  readonly bianWuxing?: string;
+  readonly bianLiuqin?: string;
+  readonly bianJin?: string;
+  readonly bianKong?: boolean;
 }
 
 export interface Hexagram {

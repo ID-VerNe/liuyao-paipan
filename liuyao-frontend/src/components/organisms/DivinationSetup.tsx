@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Icon from '../atoms/Icon';
+import { coinValueForBacks } from '../../lib/coin';
 
 type CastMode = 'quick' | 'coins';
 
@@ -17,7 +18,7 @@ function tossLine(): CoinLine {
     return buffer[0] % 2 === 1 ? '背' : '字';
   });
   const backs = faces.filter((f) => f === '背').length;
-  const value = [6, 7, 8, 9][backs];
+  const value = coinValueForBacks(backs);
   return { faces, value };
 }
 

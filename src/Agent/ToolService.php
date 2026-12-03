@@ -503,10 +503,30 @@ class ToolService
         }
         return $this->envelope('已提交解卦稿', [
             'final' => true,
-            'markdown' => $draft,
+            'markdown' => $this->humanizeCitations($draft, $evidence),
             'audit' => $audit,
             'chart_hash' => $audit['chart_hash'],
         ], [], []);
+    }
+
+    /**
+     * 把面向内部审计的 [S1] 引用标记替换成人可读的《书名》。
+     * 审计仍在原始稿上执行；这里只清洗最终展示，不能反过来削弱引用校验。
+     */
+    private function humanizeCitations(string $draft, array $evidence): string
+    {
+        $books = [];
+        foreach ($evidence as $item) {
+            if (!is_array($item)) continue;
+            $citation = strtoupper(trim((string)($item['citation'] ?? '')));
+            $book = trim((string)($item['book'] ?? ''));
+            if ($citation !== '' && $book !== '') $books[$citation] = $book;
+        }
+
+        return preg_replace_callback('/\[(S\d+)\]/u', function (array $m) use ($books): string {
+            $key = strtoupper($m[1]);
+            return isset($books[$key]) ? '《' . $books[$key] . '》' : '';
+        }, $draft) ?? $draft;
     }
 
     private function relation(string $subject, string $object): string

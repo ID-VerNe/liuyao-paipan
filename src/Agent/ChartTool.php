@@ -3,8 +3,12 @@
 namespace LiuYao\Agent;
 
 use LiuYao\Application\LiuYaoService;
+use LiuYao\Application\Service\NajiaService;
 use LiuYao\Application\Service\TimeInfoService;
+use LiuYao\Application\Service\WuxingService;
+use LiuYao\Application\Service\LiuqinService;
 use LiuYao\Domain\Constants as DomainConstants;
+use LiuYao\Domain\Constants\WuxingConst;
 
 /**
  * 排盘工具层
@@ -14,10 +18,12 @@ use LiuYao\Domain\Constants as DomainConstants;
  */
 class ChartTool
 {
+    private const TRIGRAM_NAMES = ['☰' => '乾', '☱' => '兑', '☲' => '离', '☳' => '震', '☴' => '巽', '☵' => '坎', '☶' => '艮', '☷' => '坤'];
+
     /** @return int[] */
     public static function randomCoins(): array
     {
-        $map = [0 => 6, 1 => 8, 2 => 7, 3 => 9];
+        $map = [0 => 6, 1 => 7, 2 => 8, 3 => 9];
         $coins = [];
         for ($i = 0; $i < 6; $i++) {
             $sum = random_int(0, 1) + random_int(0, 1) + random_int(0, 1);
@@ -71,7 +77,8 @@ class ChartTool
         $moving = [];
         foreach (($chart['yaos'] ?? []) as $y) {
             if (!empty($y['isMoving'])) {
-                $moving[] = ($y['position'] ?? '') . ($y['liuqin'] ?? '') . ($y['dizhi'] ?? '') . '动';
+                $moving[] = ($y['position'] ?? '') . ($y['liuqin'] ?? '') . ($y['dizhi'] ?? '') . '动'
+                    . (!empty($y['bianDizhi']) ? '化' . $y['bianDizhi'] . ($y['bianWuxing'] ?? '') . '(' . ($y['bianLiuqin'] ?? '') . ')' : '');
             }
         }
         return [
@@ -83,10 +90,30 @@ class ChartTool
             'biangua' => ($chart['biangua']['name'] ?? '') . '（' . ($chart['biangua']['gongwei'] ?? '') . '·' . ($chart['biangua']['wuxing'] ?? '') . '）',
             'moving' => $moving,
             'lines' => array_map(
-                fn($y) => ($y['position'] ?? '') . ' ' . ($y['shiYing'] ?? '') . ' ' . ($y['liuqin'] ?? '') . ($y['dizhi'] ?? '') . ($y['wuxing'] ?? '') . (!empty($y['isMoving']) ? ' 动' : ' 静'),
+                fn($y) => ($y['position'] ?? '') . ' ' . ($y['shiYing'] ?? '') . ' ' . ($y['liuqin'] ?? '') . ($y['dizhi'] ?? '') . ($y['wuxing'] ?? '') . (!empty($y['isMoving']) ? ' 动' : ' 静') . self::lineFlags($y),
                 $chart['yaos'] ?? []
             ),
         ];
+    }
+
+    private static function lineFlags(array $y): string
+    {
+        $flags = [];
+        if (!empty($y['kong'])) $flags[] = '空';
+        if (!empty($y['monthPo'])) $flags[] = '月破';
+        if (!empty($y['dayChong'])) $flags[] = '日冲';
+        if (!empty($y['bianJin'])) $flags[] = $y['bianJin'];
+        if (!empty($y['bianDizhi'])) $flags[] = '化' . $y['bianDizhi'] . ($y['bianWuxing'] ?? '') . '(' . ($y['bianLiuqin'] ?? '') . ')';
+        if (!empty($y['bianKong'])) $flags[] = '变空';
+        return $flags ? ' [' . implode(' ', $flags) . ']' : '';
+    }
+
+    private static function isClash(string $a, string $b): bool
+    {
+        return $a !== '' && $b !== '' && (
+            (WuxingConst::CLASH_PAIRS[$a] ?? '') === $b
+            || (WuxingConst::CLASH_PAIRS[$b] ?? '') === $a
+        );
     }
 
     private static function serialize($result, array $coinValues): array
@@ -117,6 +144,8 @@ class ChartTool
         $benLower = mb_substr($result->bengua->xiang, 1, 1);
         $bianUpper = mb_substr($result->biangua->xiang, 0, 1);
         $bianLower = mb_substr($result->biangua->xiang, 1, 1);
+        $bianUpper = self::TRIGRAM_NAMES[$bianUpper] ?? $bianUpper;
+        $bianLower = self::TRIGRAM_NAMES[$bianLower] ?? $bianLower;
 
         $movingCount = 0;
         $movingIndices = [];
@@ -128,6 +157,18 @@ class ChartTool
         }
         $bianExtra = $movingCount > 0 ? implode('、', $movingIndices) . '变' : '';
 
+        $timeInfoService = new TimeInfoService();
+        $monthZhi = $result->divination_month_ganzhi
+            ? $timeInfoService->getMonthZhi($result->divination_month_ganzhi)
+            : '';
+        $dayZhi = $result->divination_day_ganzhi
+            ? $timeInfoService->getDayZhi($result->divination_day_ganzhi)
+            : '';
+        $kongZhi = array_values(array_filter(preg_split('/[\s]+/u', (string)$result->xunkong) ?: []));
+        $najiaService = new NajiaService();
+        $wuxingService = new WuxingService();
+        $liuqinService = new LiuqinService();
+
         $yaos = [];
         foreach ($result->yao_details as $i => $yao) {
             $isMoving = ($yao->type === DomainConstants::LAO_YANG || $yao->type === DomainConstants::LAO_YIN);
@@ -137,17 +178,45 @@ class ChartTool
             if ($result->bengua->shi_yao_index === $i) $shiYing = '世';
             elseif ($result->bengua->ying_yao_index === $i) $shiYing = '应';
 
+            $dizhi = $yao->dizhi ?? '';
+            $monthPo = $monthZhi !== '' && self::isClash($dizhi, $monthZhi);
+            $dayChong = $dayZhi !== '' && self::isClash($dizhi, $dayZhi);
+
+            $bianDizhi = '';
+            $bianWuxing = '';
+            $bianLiuqin = '';
+            $bianJin = '';
+            $bianKong = false;
+            if ($isMoving) {
+                $bianDizhi = $najiaService->assignDizhi($bianUpper, $bianLower, $i);
+                if ($bianDizhi && $bianDizhi !== '未知地支') {
+                    [$bianWuxing] = $wuxingService->assignWuxingFangwei($bianDizhi);
+                    $bianLiuqin = $liuqinService->assignLiuqin($result->bengua->wuxing ?? '', $bianWuxing);
+                    if ((WuxingConst::PROGRESSION_MAP[$dizhi] ?? '') === $bianDizhi) $bianJin = '化进神';
+                    elseif ((WuxingConst::PROGRESSION_MAP[$bianDizhi] ?? '') === $dizhi) $bianJin = '化退神';
+                    $bianKong = in_array($bianDizhi, $kongZhi, true);
+                }
+            }
+
             $yaos[] = [
                 'position' => $yaoNames[$i],
                 'shiYing' => $shiYing,
                 'isMoving' => $isMoving,
                 'symbol' => $symbol,
                 'animal' => $yao->six_animal ?? '',
-                'dizhi' => $yao->dizhi ?? '',
+                'dizhi' => $dizhi,
                 'wuxing' => $yao->wuxing ?? '',
                 'liuqin' => $yao->liuqin ?? '',
                 'shiErGong' => $yao->shi_er_gong ?? '',
                 'fushen' => $yao->fuxin ?? '--',
+                'kong' => in_array($dizhi, $kongZhi, true),
+                'monthPo' => $monthPo,
+                'dayChong' => $dayChong,
+                'bianDizhi' => $bianDizhi,
+                'bianWuxing' => $bianWuxing,
+                'bianLiuqin' => $bianLiuqin,
+                'bianJin' => $bianJin,
+                'bianKong' => $bianKong,
             ];
         }
 
@@ -165,14 +234,6 @@ class ChartTool
         }
 
         $sanhe = $result->sanhe_info !== null ? $result->sanhe_info['name'] : '';
-
-        $timeInfoService = new TimeInfoService();
-        $monthZhi = $result->divination_month_ganzhi
-            ? $timeInfoService->getMonthZhi($result->divination_month_ganzhi)
-            : '';
-        $dayZhi = $result->divination_day_ganzhi
-            ? $timeInfoService->getDayZhi($result->divination_day_ganzhi)
-            : '';
 
         return [
             'time' => $timeStr,

@@ -78,6 +78,11 @@ describe('buildCopyMarkdown 复制门禁', () => {
     expect(build({ useFallback: true, interpretStatus: 'done', interpretMarkdown: '示例稿。' })).toBe('');
   });
 
+  it('盘面表头包含日建长生、变爻、空破', () => {
+    const markdown = build();
+    expect(markdown).toContain('| 日建长生 | 变爻 | 空破 | 伏神 |');
+  });
+
   it('排盘主体始终包含本卦/变卦信息', () => {
     const markdown = build();
     expect(markdown).toContain('## 本卦: 地水师');

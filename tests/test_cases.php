@@ -106,11 +106,11 @@ assert_eq([0, 0, DomainConstants::SHAO_YIN], $result, '少阴(2背1字): 本卦�
 $result = $ref_method->invoke($service, [1,0,0]);
 assert_eq([1, 1, DomainConstants::SHAO_YANG], $result, '少阳(1背2字): 本卦阳, 不变');
 
-$result_all_shaoyang = $service->performLiuyaoDivination([8, 8, 8, 8, 8, 8], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_all_shaoyang = $service->performLiuyaoDivination([7, 7, 7, 7, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 assert_eq('乾为天', $result_all_shaoyang->bengua->text, '6少阳→本卦乾为天');
 assert_eq('☰☰', $result_all_shaoyang->bengua->xiang, '6少阳→本卦卦象☰☰');
 
-$result_all_shaoyin = $service->performLiuyaoDivination([7, 7, 7, 7, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_all_shaoyin = $service->performLiuyaoDivination([8, 8, 8, 8, 8, 8], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 assert_eq('坤为地', $result_all_shaoyin->bengua->text, '6少阴→本卦坤为地');
 
 echo "\n";
@@ -120,7 +120,7 @@ echo "\n";
 // ==========================================
 echo "--- 测试2: 纳甲(按上下卦纳支) ---\n";
 
-$result_gou = $service->performLiuyaoDivination([7, 8, 8, 8, 8, 8], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_gou = $service->performLiuyaoDivination([8, 7, 7, 7, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 assert_eq('天风姤', $result_gou->bengua->text, '天风姤卦名正确');
 assert_eq('丑', $result_gou->yao_details[0]->dizhi, '天风姤初爻纳支=丑(巽内)');
 assert_eq('亥', $result_gou->yao_details[1]->dizhi, '天风姤二爻纳支=亥(巽内)');
@@ -129,7 +129,7 @@ assert_eq('午', $result_gou->yao_details[3]->dizhi, '天风姤四爻纳支=午(
 assert_eq('申', $result_gou->yao_details[4]->dizhi, '天风姤五爻纳支=申(乾外)');
 assert_eq('戌', $result_gou->yao_details[5]->dizhi, '天风姤上爻纳支=戌(乾外)');
 
-$result_qian = $service->performLiuyaoDivination([8, 8, 8, 8, 8, 8], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_qian = $service->performLiuyaoDivination([7, 7, 7, 7, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 assert_eq('子', $result_qian->yao_details[0]->dizhi, '乾为天初爻纳支=子(乾内)');
 assert_eq('寅', $result_qian->yao_details[1]->dizhi, '乾为天二爻纳支=寅(乾内)');
 assert_eq('辰', $result_qian->yao_details[2]->dizhi, '乾为天三爻纳支=辰(乾内)');
@@ -137,7 +137,7 @@ assert_eq('午', $result_qian->yao_details[3]->dizhi, '乾为天四爻纳支=午
 assert_eq('申', $result_qian->yao_details[4]->dizhi, '乾为天五爻纳支=申(乾外)');
 assert_eq('戌', $result_qian->yao_details[5]->dizhi, '乾为天上爻纳支=戌(乾外)');
 
-$result_kun = $service->performLiuyaoDivination([7, 7, 7, 7, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_kun = $service->performLiuyaoDivination([8, 8, 8, 8, 8, 8], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 assert_eq('未', $result_kun->yao_details[0]->dizhi, '坤为地初爻纳支=未(坤内)');
 assert_eq('巳', $result_kun->yao_details[1]->dizhi, '坤为地二爻纳支=巳(坤内)');
 assert_eq('卯', $result_kun->yao_details[2]->dizhi, '坤为地三爻纳支=卯(坤内)');
@@ -159,7 +159,7 @@ assert_eq(3, $result_gou->bengua->ying_yao_index, '天风姤应爻=四爻(3)');
 assert_eq(5, $result_kun->bengua->shi_yao_index, '坤为地世爻=上爻(5)');
 assert_eq(2, $result_kun->bengua->ying_yao_index, '坤为地应爻=三爻(2)');
 
-$result_pi = $service->performLiuyaoDivination([7, 7, 7, 8, 8, 8], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_pi = $service->performLiuyaoDivination([8, 8, 8, 7, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 assert_eq('天地否', $result_pi->bengua->text, '天地否卦名正确');
 assert_eq(2, $result_pi->bengua->shi_yao_index, '天地否世爻=三爻(2)');
 assert_eq(5, $result_pi->bengua->ying_yao_index, '天地否应爻=上爻(5)');
@@ -260,9 +260,9 @@ echo "\n";
 // ==========================================
 echo "--- 测试10: 十二长生(排盘结果) ---\n";
 
-// 乾为天初爻子水→帝旺，二爻寅木→临官
-assert_eq('帝旺', $result_qian->yao_details[0]->shi_er_gong, '乾为天初爻(子水)十二长生=帝旺');
-assert_eq('临官', $result_qian->yao_details[1]->shi_er_gong, '乾为天二爻(寅木)十二长生=临官');
+// 乾为天初爻子水→对日建巳为绝，二爻寅木→病
+assert_eq('绝', $result_qian->yao_details[0]->shi_er_gong, '乾为天初爻(子水)日建长生=绝');
+assert_eq('病', $result_qian->yao_details[1]->shi_er_gong, '乾为天二爻(寅木)日建长生=病');
 
 echo "\n";
 
@@ -313,7 +313,7 @@ echo "--- 测试13: 反吟伏吟 ---\n";
 assert_null($result_qian->fanfu_yin, '乾为天(6少阳无反吟)');
 
 // 乾为天变巽为风（初四爻动）：卦反吟
-$result_fanyin = $service->performLiuyaoDivination([9, 8, 8, 9, 8, 8], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_fanyin = $service->performLiuyaoDivination([9, 7, 7, 9, 7, 7], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 echo "  本卦: {$result_fanyin->bengua->text}, 变卦: {$result_fanyin->biangua->text}\n";
 if ($result_fanyin->fanfu_yin !== null) {
     foreach ($result_fanyin->fanfu_yin as $fy) {
@@ -342,7 +342,7 @@ echo "--- 测试14: 三合局 ---\n";
 // 需要动爻：初爻(卯)不是子，不行
 // 简化：用坎为水（上坎下坎），初爻寅，二爻辰，三爻午，四爻申，五爻戌，上爻子
 // 动爻二爻辰(老阳)，上爻子(老阳)，日支申 → 申子辰水局，日辰引动
-$result_sanhe = $service->performLiuyaoDivination([8, 9, 8, 8, 8, 9], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
+$result_sanhe = $service->performLiuyaoDivination([7, 9, 7, 7, 7, 9], new DateTime('2026-07-30 12:00:00', new DateTimeZone('Asia/Shanghai')));
 echo "  本卦: {$result_sanhe->bengua->text}\n";
 echo "  月支: " . mb_substr($result_sanhe->divination_month_ganzhi, 1, 1) . "\n";
 echo "  日支: " . mb_substr($result_sanhe->divination_day_ganzhi, 1, 1) . "\n";

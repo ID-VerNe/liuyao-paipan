@@ -52,11 +52,13 @@ export function buildCopyMarkdown(result: DivinationResult, options: CopyMarkdow
     lines.push('');
   }
   lines.push('## 六爻详情');
-  lines.push('| 爻位 | 世应 | 动静 | 爻象 | 六神 | 地支 | 五行 | 六亲 | 自坐长生 | 伏神 |');
-  lines.push('|------|------|------|------|------|------|------|------|----------|------|');
+  lines.push('| 爻位 | 世应 | 动静 | 爻象 | 六神 | 地支 | 五行 | 六亲 | 日建长生 | 变爻 | 空破 | 伏神 |');
+  lines.push('|------|------|------|------|------|------|------|------|----------|------|------|------|');
   for (const yao of result.yaos) {
     const dong = yao.isMoving ? '动' : '静';
-    lines.push(`| ${yao.position} | ${yao.shiYing} | ${dong} | ${yao.symbol} | ${yao.animal} | ${yao.dizhi} | ${yao.wuxing} | ${yao.liuqin} | ${yao.shiErGong} | ${yao.fushen} |`);
+    const special = [yao.kong ? '旬空' : '', yao.monthPo ? '月破' : '', yao.dayChong ? '日冲' : '', yao.bianKong ? '变空' : ''].filter(Boolean).join('、') || '--';
+    const bian = yao.bianDizhi ? `${yao.bianLiuqin ?? ''}${yao.bianDizhi}${yao.bianWuxing ?? ''}${yao.bianJin ? `（${yao.bianJin}）` : ''}` : '--';
+    lines.push(`| ${yao.position} | ${yao.shiYing} | ${dong} | ${yao.symbol} | ${yao.animal} | ${yao.dizhi} | ${yao.wuxing} | ${yao.liuqin} | ${yao.shiErGong} | ${bian} | ${special} | ${yao.fushen} |`);
   }
   lines.push('');
 
