@@ -25,8 +25,8 @@ final class SqliteQuotaStore implements QuotaStore
         updated INTEGER NOT NULL
     )';
 
-    /** BEGIN IMMEDIATE 撞上 BUSY 时的总尝试次数（1 次 + 3 次重试） */
-    private const ATTEMPTS = 4;
+    /** BEGIN IMMEDIATE 撞上 BUSY / READONLY 时的总尝试次数（1 次 + 5 次重试） */
+    private const ATTEMPTS = 6;
 
     private string $path;
     private ?PDO $pdo = null;
@@ -147,7 +147,7 @@ final class SqliteQuotaStore implements QuotaStore
                 $this->rollback($pdo, $inTx);
                 // 只有"锁竞争"值得重试：其它异常重试也不会变好，还会把 3s 的 busy_timeout 乘上去
                 if (self::isBusy($e) && $attempt < self::ATTEMPTS - 1) {
-                    usleep(5000 * (2 ** $attempt)); // 5ms / 10ms / 20ms
+                    usleep(5000 * (2 ** $attempt)); // 5/10/20/40/80ms
                     continue;
                 }
                 error_log('liuyao: 配额库写入失败：' . $e->getMessage());
@@ -215,10 +215,17 @@ final class SqliteQuotaStore implements QuotaStore
         if ($driverCode === 5 || $driverCode === 6) { // SQLITE_BUSY / SQLITE_LOCKED
             return true;
         }
+        // SQLITE_READONLY(8)：多进程同时开/关同一个库时，回滚日志的建立与拆除会
+        // 撞出"attempt to write a readonly database"。实测 20 进程压测里约 1/20，
+        // 重试一次基本必成——所以它属于"等一下就好"，不是配置错误。
+        if ($driverCode === 8) {
+            return true;
+        }
         $message = $e->getMessage();
         return stripos($message, 'database is locked') !== false
             || stripos($message, 'database table is locked') !== false
-            || stripos($message, 'database is busy') !== false;
+            || stripos($message, 'database is busy') !== false
+            || stripos($message, 'attempt to write a readonly database') !== false;
     }
 
     private function rollback(?PDO $pdo, bool &$inTx): void
