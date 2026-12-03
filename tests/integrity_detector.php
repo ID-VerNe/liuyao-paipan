@@ -315,6 +315,63 @@ PHP);
     eq('between + /aes.js 不被降级成 SKIP', 0, $res['skipped']);
     ok('between + /aes.js 整体 NOT clean', $res['clean'] === false);
     ok('报告点明 body 与 html 之间', str_contains(implode("\n", $res['lines']), '之间有第三方内容'));
+
+    // 主机 WAF：没有 __test cookie 时每个端点都回 200 挑战页，整个检查只能 SKIP。
+    // 线上这台主机就是这样，于是 HTML 侧的 marker/between 判据永远验不到。
+    // 这里用假站点复现两种情形：没凭据 → 全跳过；给了凭据 → 拿到真页面并判 FAIL。
+    echo "=== 端到端：给了 WAF cookie 才能验到真页面 ===\n";
+    file_put_contents($tmp . '/waf-gate.php', <<<'PHP'
+<?php
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+if (!str_contains((string)($_SERVER['HTTP_COOKIE'] ?? ''), '__test=')) {
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!doctype html><html><head><script src="/aes.js"></script></head><body>checking</body></html>';
+    return;
+}
+if ($path === '/') {
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!doctype html><html><body>ok</body><div><a href="http://host.coms.su/">Host Provided By ShanHuYun</a></div></html>';
+    return;
+}
+header('Content-Type: application/json; charset=utf-8');
+echo '{"ok":true,"data":{"token":"v1.a.b"}}';
+PHP);
+    $g = startServer($tmp . '/waf-gate.php', $tmp);
+    $procs[] = $g['proc'];
+
+    putenv('LIUYAO_TEST_COOKIE');
+    putenv('LIUYAO_COOKIE_BRIDGE_URL');
+    putenv('LIUYAO_COOKIE_BRIDGE_KEY');
+    integrity_cookie(true);
+    $res = integrity_run($g['base']);
+    eq('没配凭据时一个端点都没验到', 0, $res['checked']);
+    eq('没配凭据时四个端点全跳过', 4, $res['skipped']);
+    ok('没配凭据时不算 clean', $res['clean'] === false);
+    ok('没配凭据时报告点明挑战页', str_contains(implode("\n", $res['lines']), '挑战页'));
+
+    putenv('LIUYAO_TEST_COOKIE=abc123');
+    $c = integrity_cookie(true);
+    eq('裸值补上 __test= 前缀', '__test=abc123', (string)$c['header']);
+    eq('来源标为环境变量', 'LIUYAO_TEST_COOKIE', $c['source']);
+
+    $res = integrity_run($g['base']);
+    eq('带凭据后跳到 0 个', 0, $res['skipped']);
+    eq('带凭据后验到 4 个端点', 4, $res['checked'] + $res['failed']);
+    eq('带凭据后 / 的注入被抓到', 1, $res['failed']);
+    ok('带凭据后报告点明注入特征', str_contains(implode("\n", $res['lines']), '注入特征'));
+
+    // 整串 cookie（带别的键）也要能用，否则运维得自己拆开拼。
+    putenv('LIUYAO_TEST_COOKIE=__test=xyz; CONSENT=YES+');
+    $c = integrity_cookie(true);
+    eq('整串 cookie 原样透传', '__test=xyz; CONSENT=YES+', (string)$c['header']);
+
+    // cookie 来自环境变量或远端 JSON，含 CR/LF 就能往请求里塞新头。
+    putenv("LIUYAO_TEST_COOKIE=__test=abc\r\nX-Injected: 1");
+    $c = integrity_cookie(true);
+    ok('cookie 里的 CR/LF 被剥掉', !str_contains((string)$c['header'], "\n") && !str_contains((string)$c['header'], "\r"));
+    ok('剥掉后仍是正常 cookie 头', str_starts_with((string)$c['header'], '__test=abc'));
+
+    putenv('LIUYAO_TEST_COOKIE');
 } finally {
     foreach ($procs as $p) {
         if (is_resource($p)) {

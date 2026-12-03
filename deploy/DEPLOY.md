@@ -141,6 +141,20 @@ php tools/response-integrity.php https://你的域名
 
 **`2` 不是干净**：这台主机常把请求挡到一张 200 返回的 JS 挑战页，脚本会标成 `[SKIP]`。看到一串 SKIP 的结论是"这次没验到"。
 
+要真正验到 HTML 侧，得先过 JS 挑战。脚本支持两种凭据来源（都不内置密钥）：
+
+```bash
+# 1) 直接给 cookie 值（裸值 / __test=xxx / 整串 a=b; c=d 都认）
+LIUYAO_TEST_COOKIE=xxxx php tools/response-integrity.php https://你的域名
+
+# 2) 向 cookie-bridge 领（本地按 expires 缓存，不每次消耗 key 次数）
+LIUYAO_COOKIE_BRIDGE_URL=https://cookie.yuuverne.site/cookie \
+LIUYAO_COOKIE_BRIDGE_KEY=cbk_xxx \
+php tools/response-integrity.php https://你的域名
+```
+
+输出第二行会打印 `Cookie：<来源>`。没配凭据时是「无（未配置凭据，大概率只能拿到挑战页）」，那时看到 SKIP 就能确定是**没凭据**而不是网络问题。默认 UA 是 Chrome 串（这类主机的 CDN 层按 UA 拦，不带 UA 直接 520），`LIUYAO_TEST_UA` 可覆盖。
+
 为什么值得单独一测：注入进 `/api.php` 的字节会让标准 `JSON.parse` 直接失败，前端之所以还能跑，是因为 `parseJsonLoose` 在兜底；而注入进 HTML 的 `<script>` 是在**站点 origin 内执行**的。根因与迁移验收清单见 [`HOST-MIGRATION.md`](HOST-MIGRATION.md)。
 
 ## 6. WAF / JS Challenge
