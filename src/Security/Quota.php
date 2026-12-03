@@ -58,6 +58,9 @@ class Quota
             'llm_conc_ip' => self::envInt('LIUYAO_MAX_LLM_CONCURRENCY_IP', 1),
             'llm_conc_global' => self::envInt('LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL', 3),
             'llm_slot_ttl' => self::envInt('LIUYAO_LLM_SLOT_TTL', 300),
+            // 全站并发满了之后建议客户端多久再来问一次（秒）。服务端不排队，
+            // 排队在客户端做轮询：让 PHP 进程干等会把 worker 占住，正是 #41 要治的问题。
+            'llm_queue_retry' => self::envInt('LIUYAO_LLM_QUEUE_RETRY', 5),
         ];
         $this->limits = array_merge($defaults, $overrides);
         // 存储介质在这里定下来：auto 时优先 SQLite（见 QuotaStoreFactory），

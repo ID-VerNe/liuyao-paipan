@@ -113,6 +113,20 @@ export function useAgent(): UseAgentReturn {
       setTrace((prev) => [...prev, item]);
     };
 
+    // 全站并发满时 runAgent 会进来轮询；每 15 秒最多记一条，避免把推理过程刷满。
+    let lastQueueTrace = 0;
+    const appendQueueTrace = (waitedMs: number) => {
+      const now = Date.now();
+      if (now - lastQueueTrace < 15_000) return;
+      lastQueueTrace = now;
+      appendTrace({
+        id: `queue-${now.toString(36)}`,
+        type: 'queue',
+        label: `并发已满，正在排队（已等 ${Math.round(waitedMs / 1000)} 秒）`,
+        durationMs: waitedMs,
+      });
+    };
+
     const applyCase = (agentCase: AgentCase) => {
       setSnippets([...agentCase.evidence]);
       if (agentCase.audit) setAudit(agentCase.audit);
@@ -146,6 +160,7 @@ export function useAgent(): UseAgentReturn {
             setPhase(s);
             if (s === 'done') setStatus('done');
           },
+          onQueue: appendQueueTrace,
         },
         ac.signal,
         resume,

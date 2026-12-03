@@ -44,6 +44,7 @@ function typeLabel(type: AgentTraceItem['type']): string {
     case 'audit': return '复核';
     case 'final': return '完成';
     case 'error': return '错误';
+    case 'queue': return '排队';
     default: return '推理';
   }
 }
@@ -53,6 +54,7 @@ function typeClass(type: AgentTraceItem['type'], ok?: boolean): string {
   if (type === 'audit') return 'bg-amber-50 text-amber-800 border-amber-200';
   if (type === 'final') return 'bg-primary/5 text-primary border-primary/20';
   if (type === 'tool_call') return 'bg-primary/5 text-primary border-primary/20';
+  if (type === 'queue') return 'bg-background text-text-muted border-border';
   return 'bg-background text-text-secondary border-border';
 }
 

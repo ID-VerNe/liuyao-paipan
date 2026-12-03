@@ -90,7 +90,7 @@ export interface AgentCase {
   final?: string;
 }
 
-export type TraceType = 'tool_call' | 'tool_result' | 'assistant' | 'audit' | 'final' | 'error';
+export type TraceType = 'tool_call' | 'tool_result' | 'assistant' | 'audit' | 'final' | 'error' | 'queue';
 
 export interface AgentTraceItem {
   readonly id: string;

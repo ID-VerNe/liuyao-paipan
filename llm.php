@@ -136,7 +136,10 @@ $releaseSlots = static function () use (&$heldSlots, $guard): void {
 // 所以释放除了 finally 之外还要挂一层 shutdown 钩子，releaseSlot 本身是幂等的。
 register_shutdown_function($releaseSlots);
 
-$ipSlot = $guard->quota()->acquireSlot('llm-ip', $concIp, $slotTtl);
+// 槽位名必须带 IP：原来写死成 'llm-ip'，所有访客共用同一个文件，
+// "每 IP 并发 1"实际变成"全站并发 1"（issue #67）。
+$ipSlotName = 'llm-ip-' . hash('sha256', $ip);
+$ipSlot = $guard->quota()->acquireSlot($ipSlotName, $concIp, $slotTtl);
 if (!$ipSlot['ok']) {
     if ((string)($ipSlot['error'] ?? '') === 'STORAGE_UNAVAILABLE') {
         llm_reply_error(503, 'STORAGE_UNAVAILABLE', '服务暂时不可用，请稍后再试');
@@ -145,7 +148,7 @@ if (!$ipSlot['ok']) {
     llm_reply_error(429, 'CONCURRENCY_LIMITED', '已有一次解卦正在进行，请等它结束再试');
 }
 if ((string)($ipSlot['slot'] ?? '') !== '') {
-    $heldSlots['llm-ip'] = (string)$ipSlot['slot'];
+    $heldSlots[$ipSlotName] = (string)$ipSlot['slot'];
 }
 
 $globalSlot = $guard->quota()->acquireSlot('llm-global', $concGlobal, $slotTtl);
@@ -154,8 +157,10 @@ if (!$globalSlot['ok']) {
     if ((string)($globalSlot['error'] ?? '') === 'STORAGE_UNAVAILABLE') {
         llm_reply_error(503, 'STORAGE_UNAVAILABLE', '服务暂时不可用，请稍后再试');
     }
-    header('Retry-After: 5');
-    llm_reply_error(429, 'SERVER_BUSY', '当前解卦请求较多，请稍后再试');
+    // 全站并发满了不是"失败"，是"要排队"：给 Retry-After，前端据此轮询重试（issue #67）。
+    // 这里不做服务端排队——PHP 进程在等待期间同样占着 worker，那正是 #41 要避免的。
+    header('Retry-After: ' . max(2, (int)($limits['llm_queue_retry'] ?? 5)));
+    llm_reply_error(429, 'SERVER_BUSY', '当前解卦请求较多，已为你排队，请稍候');
 }
 if ((string)($globalSlot['slot'] ?? '') !== '') {
     $heldSlots['llm-global'] = (string)$globalSlot['slot'];
