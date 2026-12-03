@@ -110,16 +110,44 @@ final class AccessGate
             }
             $label = trim($label);
             $hash = trim($hash);
-            // 长度 1 的值不可能是 password_hash 的输出；algo=0 表示不是认可的哈希格式
             if ($label === '' || strlen($hash) < 20) {
+                self::warnDropped($label, 'too-short');
                 continue;
             }
-            if ((int)(password_get_info($hash)['algo'] ?? 0) === 0) {
+            if (!self::looksLikeHash($hash)) {
+                self::warnDropped($label, 'not-a-hash');
                 continue;
             }
             $out[$label] = $hash;
         }
         return $out;
+    }
+
+    /**
+     * 是不是一个 `password_verify` 真能处理的哈希。
+     *
+     * **不能用 `password_get_info()['algo'] === 0` 判**：PHP 8 起 `algo` 变成字符串
+     * （`'2y'` / `'argon2id'`），`(int)'argon2id'` 是 0——argon2 哈希会被判成"不是哈希"
+     * 直接丢掉，`enabled()` 于是返回 false，**整个口令门静默变成不设防**。
+     * 同一个坑还有 `$2b$`（Node/non-PHP 工具生成，`password_verify` 能验过，
+     * 但 `password_get_info()` 报 `algoName=unknown`）。所以这里先看 `algoName`，
+     * 不认识的再按前缀白名单兜一层。
+     */
+    private static function looksLikeHash(string $hash): bool
+    {
+        $info = password_get_info($hash);
+        if ((string)($info['algoName'] ?? 'unknown') !== 'unknown') {
+            return true;
+        }
+        return preg_match('/^\$(2[abxy]|argon2(i|id|d))\$\d{1,2}\$[A-Za-z0-9+\/=.,$]+$/', $hash) === 1;
+    }
+
+    /**
+     * 配了口令却被丢掉时必须留下痕迹：静默过滤等于"以为上了锁，其实没有"。
+     */
+    private static function warnDropped(string $label, string $reason): void
+    {
+        error_log(sprintf('liuyao gate: access_passwords[%s] 被忽略（%s）', $label, $reason));
     }
 
     private static function ttlFromEnv(): int
@@ -129,6 +157,16 @@ final class AccessGate
             return (int)trim($env);
         }
         return self::DEFAULT_TTL;
+    }
+
+    /**
+     * 本站有没有配口令——只读配置，不碰密钥/数据目录。
+     * `?action=health` 这种无名额、无令牌的端点用它回答，免得为了一个布尔值
+     * 去 `Storage::secretKey()`（文件读 + 可能的 flock/创建）。
+     */
+    public static function configured(?string $root = null): bool
+    {
+        return self::normalize(self::loadPasswords($root)) !== [];
     }
 
     /** 有没有配口令：没配就不限制（老部署升级后行为不变） */
@@ -171,7 +209,16 @@ final class AccessGate
     public function issue(string $label): array
     {
         $now = time();
-        $payload = ['v' => 1, 'sub' => $label, 'iat' => $now, 'exp' => $now + $this->ttl];
+        // 带上 k = 当前哈希的指纹：这一条是「换口令 = 吊销旧票据」的唯一依据。
+        // 只核标签存在性是不够的——站长换哈希时标签往往不变（还是 'me'），
+        // 旧票据会继续有效 30 天，而那正是最需要吊销的时刻（口令泄露给过别人）。
+        $payload = [
+            'v' => 1,
+            'sub' => $label,
+            'k' => self::keyId($this->passwords[$label] ?? ''),
+            'iat' => $now,
+            'exp' => $now + $this->ttl,
+        ];
         $encoded = TokenService::b64UrlEncode((string)json_encode($payload, JSON_UNESCAPED_SLASHES));
         $sig = hash_hmac('sha256', self::DOMAIN . $encoded, $this->secret, true);
 
@@ -225,8 +272,23 @@ final class AccessGate
         if (!isset($this->passwords[$label])) {
             return ['ok' => false, 'error' => 'TICKET_REVOKED'];
         }
+        // 标签还在但哈希换了（= 换口令）：旧票据同样作废
+        if (!hash_equals(self::keyId($this->passwords[$label]), (string)($payload['k'] ?? ''))) {
+            return ['ok' => false, 'error' => 'TICKET_REVOKED'];
+        }
 
         return ['ok' => true, 'label' => $label, 'exp' => $exp];
+    }
+
+    /**
+     * 口令哈希的短指纹，写进票据的 `k` 字段。
+     *
+     * 不直接放哈希：票据在浏览器里可读，没必要把口令材料摊给拿到票据的人。
+     * 16 位十六进制足够区分"同一标签下的不同口令"，也不是可逆线索。
+     */
+    private static function keyId(string $hash): string
+    {
+        return substr(hash('sha256', 'unlock.key.' . $hash), 0, 16);
     }
 
     /**
@@ -237,7 +299,9 @@ final class AccessGate
     public function read(array $server): array
     {
         if (!$this->enabled()) {
-            return ['ok' => true, 'label' => 'open'];
+            // 注意这个分支不是"认证通过"，只是"本站没有门"。
+            // 用 open 标记而不是塞一个假标签，免得下一个调用方把它当成已解锁的用户。
+            return ['ok' => true, 'open' => true];
         }
         $header = $server[self::HEADER] ?? '';
         if (!is_string($header) || trim($header) === '') {
@@ -265,8 +329,12 @@ final class AccessGate
 
         $label = $this->checkPassword($password);
         if ($label === null) {
-            usleep(self::FAIL_DELAY_US);
-            $this->registerFailure($ip);
+            // 先记再睡：被客户端 abort 也不能让这次失败不计数（否则延时成了免费的重试窗口）。
+            // 延时只在前几次失败时加——继续试下去很快就撞锁定，没必要每次都占着 worker。
+            $failures = $this->registerFailure($ip);
+            if ($failures <= 3) {
+                usleep(self::FAIL_DELAY_US);
+            }
             return ['ok' => false, 'error' => 'BAD_PASSWORD', 'status' => 403];
         }
 
@@ -286,16 +354,29 @@ final class AccessGate
     /** @return array{n?: int, start?: int, until?: int} */
     private function failState(string $ip): array
     {
-        $all = Storage::readJson($this->failFile) ?? [];
-        $entry = $all[self::key($ip)] ?? null;
+        $all = Storage::readJson($this->failFile);
+        if ($all === null && is_file($this->failFile)) {
+            // 文件在但读不出来（截断/坏 JSON）：留着它只会让每次失败都写不进去，
+            // 锁定永久失效。删掉重建，并把这件事记下来。
+            error_log('liuyao gate: access-fail.json 损坏，已删除重建');
+            @unlink($this->failFile);
+            return [];
+        }
+        $entry = is_array($all) ? ($all[self::key($ip)] ?? null) : null;
         return is_array($entry) ? $entry : [];
     }
 
-    private function registerFailure(string $ip): void
+    /**
+     * 记一次失败，返回窗口内的累计次数。
+     *
+     * 写盘失败时日志里必须留痕：`Storage::updateJson` 返回 null 表示计数没落盘，
+     * 如果没人管，反复失败也不会触发锁定——门看起来还在，其实已经形同虚设。
+     */
+    private function registerFailure(string $ip): int
     {
         $key = self::key($ip);
         $now = time();
-        Storage::updateJson($this->failFile, static function (array $data) use ($key, $now): array {
+        $result = Storage::updateJson($this->failFile, static function (array $data) use ($key, $now): array {
             $entry = is_array($data[$key] ?? null) ? $data[$key] : [];
             $start = (int)($entry['start'] ?? 0);
             // 窗口过期就重新计数，否则昨天的失败会一直累计到今天
@@ -310,6 +391,14 @@ final class AccessGate
             }
             return $data;
         }, true);
+
+        if ($result === null) {
+            error_log('liuyao gate: 失败计数写盘失败，本次失败未计入锁定');
+            // 不假装是第 1 次，避免调用方据此跳过延时
+            return self::FAIL_LIMIT + 1;
+        }
+        $entry = $result[$key] ?? null;
+        return is_array($entry) ? (int)($entry['n'] ?? 1) : 1;
     }
 
     private function clearFailures(string $ip): void

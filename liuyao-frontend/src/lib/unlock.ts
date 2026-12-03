@@ -36,7 +36,8 @@ export function readUnlock(): UnlockState | null {
     const ticket = typeof parsed.ticket === 'string' ? parsed.ticket : '';
     if (!ticket) return null;
     const expiresAt = Number(parsed.expiresAt ?? 0);
-    if (expiresAt > 0 && expiresAt * 1000 <= Date.now()) {
+    // 没有过期时间或已经过期：清掉。留着只会让每次请求都带一张必被拒的票
+    if (!Number.isFinite(expiresAt) || expiresAt <= 0 || expiresAt * 1000 <= Date.now()) {
       window.localStorage.removeItem(TICKET_KEY);
       return null;
     }
@@ -83,7 +84,13 @@ export function resetGateCache(): void {
 export async function gateRequired(): Promise<boolean> {
   if (gateCache !== null) return gateCache;
   try {
-    const response = await fetch('/llm.php?action=health', { cache: 'no-store' });
+    // 探测必须有超时：health 慢或挂住时，点「开始解卦」不能变成界面毫无反应
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const response = await fetch('/llm.php?action=health', {
+      cache: 'no-store',
+      signal: controller.signal,
+    }).finally(() => window.clearTimeout(timer));
     if (!response.ok) return true;
     const text = await response.text();
     const json = parseJsonLoose<{ data?: { gate?: boolean } }>(text);

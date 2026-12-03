@@ -3,7 +3,7 @@
 /**
  * 服务端 LLM 代理入口
  *
- * GET  ?action=health  只返回 { hasKey, gate, unlocked }（不回模型名 / base_url / 推理档位）
+ * GET  ?action=health  只返回 { hasKey, gate }（不回模型名 / base_url / 推理档位）
  * POST { messages, tools?, tool_choice? }
  *
  * 认证：X-Liuyao-Token（由 /api.php?action=session 签发），服务端校验 HMAC 签名、
@@ -68,15 +68,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
     $action = $_GET['action'] ?? '';
     header('Content-Type: application/json; charset=utf-8');
     if ($action === 'health') {
-        // 只暴露"服务端是否配了 key"与"要不要口令"，模型名 / 推理档位 / 网关地址一律不对外
-        $healthGate = new AccessGate();
+        // 只暴露"服务端是否配了 key"与"要不要口令"，模型名 / 推理档位 / 网关地址一律不对外。
+        // 用静态探测而不是 new AccessGate()：后者会去读/建密钥文件，而 health 无令牌、无配额。
         echo json_encode([
             'ok' => true,
             'data' => [
                 'hasKey' => $proxy->hasKey(),
                 // 前端据此决定"没票据时要不要弹口令框"：没配口令的部署不该被拦
-                'gate' => $healthGate->enabled(),
-                'unlocked' => $healthGate->enabled() ? $healthGate->read($_SERVER)['ok'] : true,
+                'gate' => AccessGate::configured(),
             ],
         ], JSON_UNESCAPED_UNICODE);
         exit;

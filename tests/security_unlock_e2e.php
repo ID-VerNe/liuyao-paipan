@@ -180,11 +180,21 @@ function postJson(string $url, array $body, array $headers = [], int $timeout = 
 function getUrl(string $url): array
 {
     $ch = curl_init($url);
-    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15]);
+    $allow = '';
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 15,
+        CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$allow): int {
+            if (stripos($line, 'Allow:') === 0) {
+                $allow = trim(substr($line, strlen('Allow:')));
+            }
+            return strlen($line);
+        },
+    ]);
     $raw = (string)curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     curl_close($ch);
-    return ['code' => $code, 'json' => json_decode($raw, true), 'raw' => $raw];
+    return ['code' => $code, 'json' => json_decode($raw, true), 'raw' => $raw, 'allow' => $allow];
 }
 
 $tmp = sys_get_temp_dir() . '/liuyao-unlock-' . bin2hex(random_bytes(6));
@@ -255,7 +265,7 @@ PHP);
 
     $health = getUrl($base . '/llm.php?action=health');
     ok((bool)($health['json']['data']['gate'] ?? false), 'health 告诉前端「本站要口令」');
-    ok(($health['json']['data']['unlocked'] ?? true) === false, 'health 里 unlocked=false');
+    ok(!isset($health['json']['data']['unlocked']), 'health 不为了一个布尔值去读密钥（不再回 unlocked）');
 
     echo "=== 口令校验 ===\n";
     $wrong = postJson($base . '/api.php?action=unlock', ['password' => 'nope-nope-nope']);
@@ -268,6 +278,7 @@ PHP);
 
     $getUnlock = getUrl($base . '/api.php?action=unlock');
     eq(405, $getUnlock['code'], 'GET action=unlock -> 405');
+    eq('POST', (string)($getUnlock['allow'] ?? ''), 'Allow 只声明 POST（别让调用方以为可以 GET 重试）');
 
     $good = postJson($base . '/api.php?action=unlock', ['password' => $password]);
     eq(200, $good['code'], '正确口令 -> 200');
@@ -302,6 +313,31 @@ PHP);
     eq(429, $locked['code'], '锁定期内即使口令正确也 429');
     eq('LOCKED', (string)($locked['json']['error'] ?? ''), '错误码是 LOCKED');
     ok((int)$locked['retry_after'] > 0, '给了 Retry-After');
+
+    // --------------------------------------------------------------
+    // 不配口令时必须是"和以前完全一样"：这条是升级安全性的底线，
+    // 也是唯一能挡住"门装反了把整站锁死"的断言。
+    // --------------------------------------------------------------
+    echo "=== 没配口令：行为完全不变 ===\n";
+    putenv('LIUYAO_SEC_DIR=' . $tmp . '/sec-off');
+    putenv('LIUYAO_ACCESS_PASSWORDS');
+    $off = startServer($siteDir, $tmp, false);
+    $sites[] = $off;
+    $offToken = takeToken($off['base']);
+
+    $offHealth = getUrl($off['base'] . '/llm.php?action=health');
+    ok(($offHealth['json']['data']['gate'] ?? true) === false, 'health 的 gate=false');
+
+    $offLlm = postJson(
+        $off['base'] . '/llm.php',
+        ['messages' => [['role' => 'user', 'content' => '起一卦']]],
+        ['X-Liuyao-Token: ' . $offToken]
+    );
+    eq(200, $offLlm['code'], '不带任何票据也能解卦（门是关的）');
+    ok(str_contains($offLlm['raw'], 'chat.completion'), '确实打到了上游');
+
+    $offUnlock = postJson($off['base'] . '/api.php?action=unlock', ['password' => 'whatever']);
+    eq(503, $offUnlock['code'], '没配口令时 unlock 回 503 NOT_CONFIGURED（不当作通过）');
 } finally {
     foreach ($sites as $site) {
         stopServer($site);

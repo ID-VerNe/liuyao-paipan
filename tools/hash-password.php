@@ -36,6 +36,12 @@ if (strlen($password) < $minLength) {
     fwrite(STDERR, "口令至少 {$minLength} 位（当前 " . strlen($password) . " 位）。\n");
     exit(2);
 }
+// bcrypt 只看前 72 字节：更长的口令后半段会被静默忽略，用户以为更安全其实没变。
+// 与其悄悄截断，不如直接拒绝，让他把多出来的长度换成随机性。
+if (strlen($password) > 72) {
+    fwrite(STDERR, "bcrypt 最多认 72 字节，当前 " . strlen($password) . " 字节；请缩短或改用更少的字符集。\n");
+    exit(2);
+}
 if ($label === '' || !preg_match('/^[A-Za-z0-9_.-]{1,32}$/', $label)) {
     fwrite(STDERR, "标签只能用字母/数字/._-，最长 32 字符。\n");
     exit(2);

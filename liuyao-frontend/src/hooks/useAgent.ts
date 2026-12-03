@@ -17,6 +17,8 @@ export interface UseAgentReturn {
   readonly error: string | null;
   /** 解卦被访问口令挡住：上层据此弹口令框，而不是把文案当普通错误展示 */
   readonly unlockRequired: boolean;
+  /** 用户关掉口令框时调用，否则下一次请求不会再触发 false→true 的跃迁 */
+  readonly dismissUnlockRequired: () => void;
   readonly start: (req: AgentRunRequest) => Promise<void>;
   readonly continueRun: (answer: string, category?: string) => Promise<void>;
   readonly stop: () => void;
@@ -81,6 +83,10 @@ export function useAgent(): UseAgentReturn {
     setError(null);
     setUnlockRequired(false);
   }, [stopElapsed]);
+
+  const dismissUnlockRequired = useCallback(() => {
+    setUnlockRequired(false);
+  }, []);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -227,5 +233,5 @@ export function useAgent(): UseAgentReturn {
     await execute(state.req, state);
   }, [execute]);
 
-  return { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, unlockRequired, start, continueRun, stop, reset };
+  return { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, unlockRequired, dismissUnlockRequired, start, continueRun, stop, reset };
 }

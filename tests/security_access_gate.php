@@ -151,7 +151,49 @@ eq(0, $strict->lockedFor($clean), '通过后没有残留锁定');
 $after = $strict->attempt('nope-again', $clean);
 eq('BAD_PASSWORD', (string)($after['error'] ?? ''), '通过后计数已清零，再错一次回到第 1 次（未锁定）');
 
-echo "=== 没配口令时的 attempt !== 放行 ===\n";
+// 清零要"真"：4 次失败 + 成功 + 再失败 1 次，如果不 reset，这把就已经 5 次触发锁定了
+$honest = '192.0.2.77';
+for ($i = 0; $i < 4; $i++) {
+    $strict->attempt('bad-' . $i, $honest);
+}
+$strict->attempt('alpha-secret-1', $honest);
+$strict->attempt('bad-again', $honest);
+eq(0, $strict->lockedFor($honest), '成功一次会把 4 次失败清零（否则下一次就到 5 次阈值）');
+
+echo "=== 换口令（同标签）必须吊销旧票据 ===\n";
+$before = $gate(['me' => password_hash('first-secret-1', PASSWORD_BCRYPT, ['cost' => 4])]);
+$oldTicket = $before->issue('me')['ticket'];
+ok($before->verify($oldTicket)['ok'], '旧口令签的票在旧配置下有效');
+$after = $gate(['me' => password_hash('second-secret-2', PASSWORD_BCRYPT, ['cost' => 4])]);
+eq('TICKET_REVOKED', (string)($after->verify($oldTicket)['error'] ?? ''), '同标签换哈希后旧票立刻失效');
+
+echo "=== 过期与时间边界 ===\n";
+$sign = static function (array $payload, string $secret): string {
+    $encoded = TokenService::b64UrlEncode((string)json_encode($payload, JSON_UNESCAPED_SLASHES));
+    $sig = hash_hmac('sha256', 'unlock.v1.' . $encoded, $secret, true);
+    return 'v1.' . $encoded . '.' . TokenService::b64UrlEncode($sig);
+};
+$secret = 'test-gate-secret-0123456789abcdef';
+$hashForK = password_hash('alpha-secret-1', PASSWORD_BCRYPT, ['cost' => 4]);
+$kid = substr(hash('sha256', 'unlock.key.' . $hashForK), 0, 16);
+$now = time();
+$expiredTicket = $sign(['v' => 1, 'sub' => 'a', 'k' => $kid, 'iat' => $now - 600, 'exp' => $now - 1], $secret);
+eq('TICKET_EXPIRED', (string)($g->verify($expiredTicket)['error'] ?? ''), '过期票据 -> TICKET_EXPIRED');
+$futureTicket = $sign(['v' => 1, 'sub' => 'a', 'k' => $kid, 'iat' => $now + 3600, 'exp' => $now + 7200], $secret);
+eq('BAD_TICKET', (string)($g->verify($futureTicket)['error'] ?? ''), '签发时间在未来 -> BAD_TICKET');
+$noKid = $sign(['v' => 1, 'sub' => 'a', 'iat' => $now, 'exp' => $now + 600], $secret);
+eq('TICKET_REVOKED', (string)($g->verify($noKid)['error'] ?? ''), '缺 k 字段的票据（旧格式）-> 不认');
+
+echo "=== 只认 password_verify 能处理的哈希 ===\n";
+// PHP 8 起 password_get_info()['algo'] 是字符串，(int)'argon2id' === 0。
+// 以前的判据会把 argon2 当成"不是哈希"丢掉，enabled() 变 false，门静默失守。
+$argon = $gate(['a' => password_hash('argon2-secret-1', PASSWORD_ARGON2ID)]);
+ok($argon->enabled(), 'argon2id 哈希算已配置（不能因为 info.algo 是字符串就被丢掉）');
+eq('a', $argon->checkPassword('argon2-secret-1'), 'argon2id 口令能验过');
+$b2 = '$2b$04$' . substr((string)password_hash('x', PASSWORD_BCRYPT, ['cost' => 4]), 7);
+$bGate = $gate(['a' => $b2]);
+ok($bGate->enabled(), '$2b$ 前缀（非 PHP 工具生成）算已配置');
+
 $none = $gate([]);
 $r = $none->attempt('anything', '10.0.0.1');
 eq('NOT_CONFIGURED', (string)($r['error'] ?? ''), '没配口令时 attempt 报 NOT_CONFIGURED（不当作通过）');

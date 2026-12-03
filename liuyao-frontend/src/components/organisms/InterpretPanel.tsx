@@ -112,7 +112,7 @@ export default function InterpretPanel({
   const [showTrace, setShowTrace] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [answer, setAnswer] = useState('');
-  const { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, unlockRequired, start, continueRun, stop } = useAgent();
+  const { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, unlockRequired, dismissUnlockRequired, start, continueRun, stop } = useAgent();
 
   // 票据被吊销 / 过期时会走到这里：服务端明确说 LOCKED，就重新要口令，别把它当普通失败
   useEffect(() => {
@@ -498,7 +498,10 @@ export default function InterpretPanel({
     </section>
     <UnlockDialog
       open={unlockOpen}
-      onClose={() => setUnlockOpen(false)}
+      onClose={() => {
+        setUnlockOpen(false);
+        dismissUnlockRequired();
+      }}
       onUnlocked={() => {
         setUnlockOpen(false);
         beginRun();

@@ -182,7 +182,6 @@ try {
                 'ticket' => $attempt['ticket'],
                 'expires_at' => $attempt['expires_at'],
                 'ttl' => $attempt['ttl'],
-                'label' => $attempt['label'],
             ],
         ]);
     }

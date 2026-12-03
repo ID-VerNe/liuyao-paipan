@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Dialog from '../atoms/Dialog';
 import { requestUnlock } from '../../lib/unlock';
 
@@ -21,6 +21,8 @@ export default function UnlockDialog({ open, onClose, onUnlocked }: UnlockDialog
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // state 在同一 tick 里不会立刻更新，光靠 busy 挡不住连点两次（每次错口令都白扣一次失败计数）
+  const busyRef = useRef(false);
 
   // 每次打开都清空：上一次输错的残留在输入框里既没意义也不安全
   useEffect(() => {
@@ -28,24 +30,29 @@ export default function UnlockDialog({ open, onClose, onUnlocked }: UnlockDialog
       setPassword('');
       setError(null);
       setBusy(false);
+      busyRef.current = false;
     }
   }, [open]);
 
   const submit = async () => {
-    if (busy) return;
-    const value = password.trim();
-    if (!value) {
+    if (busyRef.current) return;
+    // 只判"是不是空的"，发送时用原始值：口令首尾的空格也是口令的一部分，
+    // 这里 trim 掉就会出现"我明明输对了却一直错"
+    if (!password.trim()) {
       setError('请输入访问口令');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await requestUnlock(value);
+      await requestUnlock(password);
+      busyRef.current = false;
       setBusy(false);
       onUnlocked();
     } catch (err) {
       setError(err instanceof Error ? err.message : '解锁失败，请稍后再试');
+      busyRef.current = false;
       setBusy(false);
     }
   };
