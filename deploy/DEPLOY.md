@@ -10,7 +10,7 @@
 ## 1. 环境要求
 
 - PHP **8.1+**（代码使用 `match`、typed properties、`str_starts_with`）
-- 扩展：`curl`、`mbstring`、`openssl`、`json`
+- 扩展：`curl`、`mbstring`、`openssl`、`json`；`pdo_sqlite` **建议装**——有它时配额计数存在一个 SQLite 库里（`$LIUYAO_SEC_DIR/quota/quota.sqlite`），没有就自动回退到"一个键一个 JSON 文件"，功能完全一样，只是并发抖动更大（见 `SECURITY-CHECKLIST.md` D 段第 13 条）
 - Apache + `.htaccess`（`mod_rewrite` 推荐）；如果站点是纯 Nginx，需要把 `.htaccess` 的规则改写到 Nginx 配置
 - 可写目录（会话、配额、密钥文件），位置由 `LIUYAO_SEC_DIR` 指定，**必须在 Web 根之外**（默认 `sys_get_temp_dir()/liuyao-sec`；指向 Web 根内会直接报错）。**线上必须显式设置**：共享主机的 `/tmp` 是同机多账户共享的，目录会以 `0700`、文件以 `0600` 创建，所以风险不是"被读到"，而是①别的账户抢先建同名目录/软链（预创建抢占）②`/tmp` 清理器把 `session-secret.key` 删掉，导致所有会话一起失效。建议 `/home/USER/liuyao-sec`（`0700`）
 - 上传后目录建议：`755`；文件：`644`
@@ -192,6 +192,8 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
 - 限额都走环境变量：`LIUYAO_MAX_REQ_PER_SESSION`（默认 40）、`LIUYAO_MAX_REQ_PER_HOUR_IP`（默认 60）、`LIUYAO_MAX_TOKENS_PER_IP_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOKENS_GLOBAL_DAY`（默认 0 = 不限）、`LIUYAO_MAX_TOOL_CALLS_PER_SESSION`（默认 240）、`LIUYAO_MAX_TOOL_REQ_PER_MIN_IP`（默认 60）、`LIUYAO_MAX_KB_CHARS_PER_SESSION`（默认 40000 字符）、`LIUYAO_MAX_KB_READS_PER_SESSION`（默认 40 次）。这些**计数/预算类**维度设成 `0` 表示不限，不是“回退默认值”；请求体硬上限（输入字符数、消息条数、工具数、payload 字节、输出 token）则是“越小越严”，设 0 只会把请求卡死。token 预算采纳“预留 → 上游 → 结算”：并发不会超发，上游失败会把预留退回；但它只是本地估算，真实账单仍以网关为准。
 - **注意日预算默认是 0（关闭）**：不配置就等于本地没有日消费上限，必须靠网关侧日预算兜底（`SECURITY-CHECKLIST.md` C 段）。想开本地这层，建议起始值 `LIUYAO_MAX_TOKENS_PER_IP_DAY=2000000`、`LIUYAO_MAX_TOKENS_GLOBAL_DAY=2000000`（单次完整解卦约 2~7 万 token，这个值约合几十次；按实际频次调，不是代码下限）。
 - `llm.php` 的 `set_time_limit(240)` 在共享主机上可能被面板限制；如果单次请求被 30/60 秒切断，需要把面板的超时时间调高。
+- **配额计数存在哪**：`src/Security/Quota.php` 的计数/预算统一走 `QuotaStore`，默认（`LIUYAO_QUOTA_BACKEND` 未设或 `auto`）优先用 SQLite：`$LIUYAO_SEC_DIR/quota/quota.sqlite`（另带 SQLite 自己的 `-journal`/`-wal` 临时文件与 `quota.sqlite.init.lock`）。这个路径**必须在 Web 根之外**，和会话/密钥同一套要求。`LIUYAO_QUOTA_BACKEND=file` 可回退成原来的 `*.json`（老主机没装 `pdo_sqlite`、目录只读时 `auto` 会自动回退，并写一条 `error_log`）；显式写 `sqlite` 打不开库会直接报错，不静默降级。**迁移不需要导数据**：这些计数都是滚动窗口（小时/分钟/自然日/并发槽位），冷启动从 0 开始是正常状态。
+- **部署包里不要有配额库**：`deploy/build.ps1` 只整目录复制仓库的 `data/`（目前里面只有 `gua.json`），而配额库默认不在仓库里，所以在 `$LIUYAO_SEC_DIR/quota` 下——正常打包不会带上。**但如果本地调试时把 `LIUYAO_SEC_DIR` 指到了仓库的 `data/`**，打包前要手工清掉 `data/quota/*.sqlite*`（含 `-wal` / `-shm` / `*.lock`），否则会把开发机的计数和 `*.json` 一起打进包。
 
 ### 7.1 真实客户端 IP（`LIUYAO_TRUSTED_PROXIES`）
 

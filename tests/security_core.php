@@ -11,6 +11,8 @@ $secRoot = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'liuyao-sec-test-' . bin2h
 putenv('LIUYAO_SEC_DIR=' . $secRoot);
 
 require_once __DIR__ . '/../autoloader.php';
+// 配额计数有 sqlite / file 两个后端，直接改 .json 的断言必须换成后端无关的助手
+require_once __DIR__ . '/fixtures/quota_backend_helpers.php';
 
 use LiuYao\Agent\ChartTool;
 use LiuYao\Agent\LlmProxy;
@@ -298,7 +300,7 @@ putenv('LIUYAO_MAX_TOKENS_PER_IP_DAY');
 putenv('LIUYAO_MAX_TOKENS_GLOBAL_DAY');
 
 // 跨日归零：直接写一个旧日期的计数文件
-Storage::writeJson($qdir . '/ip-' . hash('sha256', '6.6.6.6') . '.json', ['day' => '20000101', 'tokens' => 999]);
+quota_write_payload($quota, $qdir, 'ip-' . hash('sha256', '6.6.6.6'), ['day' => '20000101', 'tokens' => 999]);
 eq(0, $quota->tokensTodayIp('6.6.6.6'), '跨日计数归零');
 
 // 请求类限额同样支持 0 = 不限（不能因为 "0" 是假值就退回默认）
@@ -318,7 +320,7 @@ putenv('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP');
 
 // 跨小时归零：旧 hour_start 的计数不参与限流
 $hourQuota = new Quota($secRoot . '/quota-hour', ['req_hour_ip' => 2]);
-Storage::writeJson($secRoot . '/quota-hour/ip-' . hash('sha256', '11.11.11.11') . '.json', ['hour_start' => time() - 7200, 'hour_count' => 99]);
+quota_write_payload($hourQuota, $secRoot . '/quota-hour', 'ip-' . hash('sha256', '11.11.11.11'), ['hour_start' => time() - 7200, 'hour_count' => 99]);
 ok($hourQuota->consumeRequestIp('11.11.11.11')['ok'] === true, '跨小时计数重置');
 
 // ---------------------------------------------------------------- Validator
@@ -467,13 +469,13 @@ ok($toolQuota->consumeToolMinuteIp('1.1.1.1')['ok'] === true, '工具分钟计�
 ok($toolQuota->consumeToolMinuteIp('1.1.1.1')['ok'] === true, '工具分钟计数 2');
 eq('RATE_LIMITED', $toolQuota->consumeToolMinuteIp('1.1.1.1')['error'] ?? '', '工具分钟第 3 次被限');
 ok($toolQuota->consumeRequestIp('1.1.1.1')['ok'] === true, '工具分钟计数不占 LLM 小时配额');
-Storage::writeJson($secRoot . '/quota-tool/tool-ip-' . hash('sha256', '2.2.2.2') . '.json', ['window_start' => time() - 120, 'window_count' => 99]);
+quota_write_payload($toolQuota, $secRoot . '/quota-tool', 'tool-ip-' . hash('sha256', '2.2.2.2'), ['window_start' => time() - 120, 'window_count' => 99]);
 ok($toolQuota->consumeToolMinuteIp('2.2.2.2')['ok'] === true, '跨分钟窗口计数重置');
 
 // 计数文件被写坏时必须拒绝，而不是当成“清零重来”（否则删/截断文件就等于重置限流）
-file_put_contents($secRoot . '/quota-tool/tool-ip-' . hash('sha256', '3.3.3.3') . '.json', '{broken json');
+quota_write_raw($toolQuota, $secRoot . '/quota-tool', 'tool-ip-' . hash('sha256', '3.3.3.3'), '{broken json');
 eq('STORAGE_UNAVAILABLE', $toolQuota->consumeToolMinuteIp('3.3.3.3')['error'] ?? '', '损坏的工具计数文件 fail-closed');
-file_put_contents($secRoot . '/quota-hour/ip-' . hash('sha256', '12.12.12.12') . '.json', 'not-json');
+quota_write_raw($hourQuota, $secRoot . '/quota-hour', 'ip-' . hash('sha256', '12.12.12.12'), 'not-json');
 eq('STORAGE_UNAVAILABLE', $hourQuota->consumeRequestIp('12.12.12.12')['error'] ?? '', '损坏的小时计数文件 fail-closed');
 
 // ---------------------------------------------------------------- ToolService 引用门禁
@@ -807,15 +809,15 @@ $slotQuota->releaseSlot('t', (string)$a2['slot']);
 $slotQuota->releaseSlot('t', (string)$a4['slot']);
 // ttl 参数传 30（下限），文件里写入的时间是"现在"，所以这里换一个 ttl 判断视角来验证：
 // 直接构造一个 at 很早的占位，模拟崩溃留下的槽。
-$staleFile = $secRoot . '/concurrency/slots-t.json';
-$stale = json_decode((string)file_get_contents($staleFile), true);
+$staleDir = $secRoot . '/concurrency';
+$stale = (array)quota_read_payload($slotQuota, $staleDir, 'slots-t');
 $stale['holders'][] = ['id' => 'dead-process', 'at' => time() - 100000];
-file_put_contents($staleFile, json_encode($stale));
+quota_write_payload($slotQuota, $staleDir, 'slots-t', $stale);
 eq(0, $slotQuota->slotHolders('t', 300), '过期占位不计入占用数');
 $reclaim = $slotQuota->acquireSlot('t', 2, 300);
 ok(($reclaim['ok'] ?? false) === true, '过期占位会被下一次 acquire 顺手回收');
 eq(1, $slotQuota->slotHolders('t', 300), '回收后池子里只剩刚抢到的这个');
-$raw = json_decode((string)file_get_contents($staleFile), true);
+$raw = (array)quota_read_payload($slotQuota, $staleDir, 'slots-t');
 $ids = array_column((array)($raw['holders'] ?? []), 'id');
 ok(!in_array('dead-process', $ids, true), '过期占位已从文件里删除（不是仅不计入）');
 $slotQuota->releaseSlot('t', (string)$reclaim['slot']);
@@ -826,7 +828,7 @@ $offQuota = new Quota($secRoot . '/concurrency-off');
 $off = $offQuota->acquireSlot('t', 0, 300);
 ok(($off['ok'] ?? false) === true, 'limit=0 表示不限，永远抢得到');
 eq('', (string)($off['slot'] ?? 'x'), '限制关闭时不产生占位 id（没有要释放的东西）');
-ok(!is_file($secRoot . '/concurrency-off/slots-t.json'), '限制关闭时不写槽位文件');
+ok(!quota_key_exists($offQuota, $secRoot . '/concurrency-off', 'slots-t'), '限制关闭时不写槽位记录');
 
 // 不同名字的池互不影响（每 IP 与全局是两档独立的池）
 $sharedQuota = new Quota($secRoot . '/concurrency-ns');

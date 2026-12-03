@@ -75,7 +75,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: mbstring, curl, json
+          extensions: mbstring, curl, json, pdo_sqlite
 
       - name: Lint all PHP files
         run: |
@@ -104,6 +104,10 @@ jobs:
 
       - name: Security budget
         run: php tests/security_budget.php
+
+      # 配额有两个后端（sqlite / file），这个测试自己各跑一遍
+      - name: Quota store backends
+        run: php tests/quota_store.php
 
       - name: Security api e2e
         run: php tests/security_api_e2e.php
