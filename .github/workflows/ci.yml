@@ -84,7 +84,7 @@ jobs:
       - name: Verify classic cases
         run: php tests/verify_classic_cases.php
 
-      - name: Regression #33
+      - name: "Regression #33"
         run: php tests/regression_chart_33.php
 
       - name: Security core
