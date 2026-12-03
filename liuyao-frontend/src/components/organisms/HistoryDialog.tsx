@@ -5,9 +5,11 @@ export interface HistoryDialogProps {
   readonly open: boolean;
   readonly entries: readonly HistoryEntry[];
   readonly onClose: () => void;
-  readonly onRestore: (entry: HistoryEntry) => void;
+  readonly onRestore?: (entry: HistoryEntry) => void;
   readonly onRemove: (id: string) => void;
   readonly onClear: () => void;
+  /** 只读模式：隐藏恢复动作，保留删除/清空/关闭；用于 ErrorBoundary 兜底页。 */
+  readonly readOnly?: boolean;
 }
 
 export default function HistoryDialog({
@@ -17,6 +19,7 @@ export default function HistoryDialog({
   onRestore,
   onRemove,
   onClear,
+  readOnly = false,
 }: HistoryDialogProps) {
   return (
     <Dialog
@@ -38,6 +41,11 @@ export default function HistoryDialog({
         </div>
       ) : undefined}
     >
+      {readOnly && (
+        <p className="mb-3 rounded-card border border-border bg-background/40 px-3 py-2 text-xs leading-6 text-text-secondary">
+          历史仅保存在本浏览器；请先返回排盘，再在页头「排盘历史」中恢复对应盘。
+        </p>
+      )}
       {entries.length === 0 ? (
         <p className="rounded-card border border-border bg-background/40 px-4 py-5 text-center text-sm text-text-secondary">
           还没有排盘历史。起卦成功后，这张盘会自动保存在这里。
@@ -47,16 +55,25 @@ export default function HistoryDialog({
           {entries.map((entry) => (
             <li key={entry.id} className="rounded-card border border-border/70 bg-background/40 p-3">
               <div className="flex items-start justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onRestore(entry)}
-                  className="min-w-0 flex-1 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  <p className="break-words text-sm font-semibold leading-6 text-text">{entry.question}</p>
-                  <p className="mt-1 text-xs text-text-secondary">
-                    {entry.result.bengua.name} → {entry.result.biangua.name} · {entry.result.time}
-                  </p>
-                </button>
+                {readOnly ? (
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-sm font-semibold leading-6 text-text">{entry.question}</p>
+                    <p className="mt-1 text-xs text-text-secondary">
+                      {entry.result.bengua.name} → {entry.result.biangua.name} · {entry.result.time}
+                    </p>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onRestore?.(entry)}
+                    className="min-w-0 flex-1 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  >
+                    <p className="break-words text-sm font-semibold leading-6 text-text">{entry.question}</p>
+                    <p className="mt-1 text-xs text-text-secondary">
+                      {entry.result.bengua.name} → {entry.result.biangua.name} · {entry.result.time}
+                    </p>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onRemove(entry.id)}
