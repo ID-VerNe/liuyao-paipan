@@ -134,11 +134,15 @@ function removeTree(string $dir): void
     @rmdir($dir);
 }
 
-/** 取一个会话令牌。 */
-function takeToken(string $base): string
+/** 取一个会话令牌。$headers 用于把会话绑到指定来源 IP（X-Real-IP 只在本机被信任）。 */
+function takeToken(string $base, array $headers = []): string
 {
     $ch = curl_init($base . '/api.php?action=session');
-    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10]);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 10,
+        CURLOPT_HTTPHEADER => $headers,
+    ]);
     $body = (string)curl_exec($ch);
     curl_close($ch);
     $json = json_decode($body, true);
@@ -152,11 +156,13 @@ function takeToken(string $base): string
 /**
  * 发一个 LLM 请求，返回 status + 解析后的 JSON。
  *
- * @return array{code: int, json: array<string,mixed>|null, raw: string}
+ * @param list<string> $headers
+ * @return array{code: int, json: array<string,mixed>|null, raw: string, retry_after: string}
  */
-function postLlm(string $base, string $token): array
+function postLlm(string $base, string $token, array $headers = []): array
 {
     $ch = curl_init($base . '/llm.php');
+    $retryAfter = '';
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => 30,
@@ -164,15 +170,69 @@ function postLlm(string $base, string $token): array
         CURLOPT_POSTFIELDS => json_encode([
             'messages' => [['role' => 'user', 'content' => '起一卦']],
         ]),
-        CURLOPT_HTTPHEADER => [
+        CURLOPT_HTTPHEADER => array_merge([
             'Content-Type: application/json',
             'X-Liuyao-Token: ' . $token,
-        ],
+        ], $headers),
+        CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$retryAfter): int {
+            if (stripos($line, 'Retry-After:') === 0) {
+                $retryAfter = trim(substr($line, strlen('Retry-After:')));
+            }
+            return strlen($line);
+        },
     ]);
     $raw = (string)curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     curl_close($ch);
-    return ['code' => $code, 'json' => json_decode($raw, true), 'raw' => $raw];
+    return ['code' => $code, 'json' => json_decode($raw, true), 'raw' => $raw, 'retry_after' => $retryAfter];
+}
+
+/**
+ * 异步发起一个 LLM 请求，返回 curl handle + multi handle，调用方负责推进。
+ *
+ * @param list<string> $headers
+ * @return array{multi: CurlMultiHandle, ch: CurlHandle}
+ */
+function startAsyncLlm(string $base, string $token, array $headers = []): array
+{
+    $ch = curl_init($base . '/llm.php');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 30,
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode(['messages' => [['role' => 'user', 'content' => '起一卦']]]),
+        CURLOPT_HTTPHEADER => array_merge(['Content-Type: application/json', 'X-Liuyao-Token: ' . $token], $headers),
+    ]);
+    $multi = curl_multi_init();
+    curl_multi_add_handle($multi, $ch);
+    return ['multi' => $multi, 'ch' => $ch];
+}
+
+/** 推进 multi 一段时间，让已发出的请求跑起来（不等待它结束）。 */
+function pumpFor(array $async, float $seconds): void
+{
+    $deadline = microtime(true) + $seconds;
+    $running = 1;
+    while (microtime(true) < $deadline) {
+        curl_multi_exec($async['multi'], $running);
+        usleep(20000);
+    }
+}
+
+/** @return array{code: int, body: string} */
+function drain(array $async): array
+{
+    $running = 1;
+    while ($running > 0) {
+        curl_multi_exec($async['multi'], $running);
+        usleep(20000);
+    }
+    $body = (string)curl_multi_getcontent($async['ch']);
+    $code = (int)curl_getinfo($async['ch'], CURLINFO_RESPONSE_CODE);
+    curl_multi_remove_handle($async['multi'], $async['ch']);
+    curl_multi_close($async['multi']);
+    curl_close($async['ch']);
+    return ['code' => $code, 'body' => $body];
 }
 
 $tmp = sys_get_temp_dir() . '/liuyao-llm-conc-' . bin2hex(random_bytes(6));
@@ -238,22 +298,9 @@ PHP);
     echo "=== 槽位打满时第二个请求立刻被拒 ===\n";
 
     // 第一个请求：异步发出去，它会占住槽位约 1.2 秒
-    $first = curl_init($a['base'] . '/llm.php');
-    curl_setopt_array($first, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => json_encode(['messages' => [['role' => 'user', 'content' => '起一卦']]]),
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Liuyao-Token: ' . $token],
-    ]);
-    $multi = curl_multi_init();
-    curl_multi_add_handle($multi, $first);
+    $first = startAsyncLlm($a['base'], $token);
     // 推进一会儿，确保第一个请求已经进了 llm.php 并抢到槽
-    $deadline = microtime(true) + 0.9;
-    while (microtime(true) < $deadline) {
-        curl_multi_exec($multi, $running);
-        usleep(20000);
-    }
+    pumpFor($first, 0.9);
 
     // 第二个请求（另一个站点、同一个安全目录）：应当被槽位挡住
     $second = postLlm($b['base'], $token);
@@ -262,18 +309,9 @@ PHP);
     ok($second['raw'] !== '' && !str_contains($second['raw'], 'Exception'), '响应里没有内部细节');
 
     // 等第一个跑完
-    while (curl_multi_exec($multi, $running) === CURLM_CALL_MULTI_PERFORM) {
-        usleep(20000);
-    }
-    while ($running > 0) {
-        curl_multi_exec($multi, $running);
-        usleep(20000);
-    }
-    $firstBody = (string)curl_multi_getcontent($first);
-    $firstCode = (int)curl_getinfo($first, CURLINFO_RESPONSE_CODE);
-    curl_multi_remove_handle($multi, $first);
-    curl_multi_close($multi);
-    curl_close($first);
+    $firstDone = drain($first);
+    $firstBody = $firstDone['body'];
+    $firstCode = $firstDone['code'];
 
     eq(200, $firstCode, '第一个请求正常完成');
     // 上游响应会过 sanitizeResponse：model 等指纹字段被裁掉，只留 object/choices/usage。
@@ -293,6 +331,53 @@ PHP);
     curl_close($ch);
     eq(200, $castCode, '同一时间 /api.php 排盘不受影响');
     ok(is_array(json_decode($castBody, true)), '/api.php 返回可解析的 JSON（不是排队超时/空响应）');
+
+    // ------------------------------------------------------------------
+    // 全站槽位满 ≠ 自己并发超限：必须是 SERVER_BUSY + Retry-After，
+    // 且这次"排队失败"不能扣掉请求次数配额（否则排到一半变成 QUOTA_EXCEEDED）。
+    //
+    // 需要两个不同来源 IP：php -S 下 REMOTE_ADDR 恒为 127.0.0.1，而 127.0.0.1 在
+    // 默认可信代理里，所以带 X-Real-IP 就能让 ClientIp 采信它（只带一个头，不触发互校）。
+    // 换一套安全目录，避免与上面的 1.2 秒慢请求互相干扰。
+    // ------------------------------------------------------------------
+    echo "=== 全站槽位满 -> SERVER_BUSY，且排队重试不扣配额 ===\n";
+    putenv('LIUYAO_SEC_DIR=' . $tmp . '/sec2');
+    putenv('LIUYAO_MAX_LLM_CONCURRENCY_IP=1');
+    putenv('LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL=1');
+    // 会话配额压到 2：如果排队重试也计数，3 次重试之后的那次成功请求会撞满额
+    putenv('LIUYAO_MAX_REQ_PER_SESSION=2');
+    putenv('LIUYAO_LLM_QUEUE_RETRY=2');
+
+    $c = startServer($siteDir, $tmp, false);
+    $sites[] = $c;
+    $d = startServer($siteDir, $tmp, false);
+    $sites[] = $d;
+
+    $hdrA = ['X-Real-IP: 10.9.0.1'];
+    $hdrB = ['X-Real-IP: 10.9.0.2'];
+    $tokenA = takeToken($c['base'], $hdrA);
+    $tokenB = takeToken($c['base'], $hdrB);
+
+    // A 占住全站唯一的槽位
+    $holder = startAsyncLlm($c['base'], $tokenA, $hdrA);
+    pumpFor($holder, 0.9);
+
+    // B 自己那档（每 IP 并发 1）是空的，撞的是全站槽位 -> SERVER_BUSY
+    $busy = postLlm($d['base'], $tokenB, $hdrB);
+    eq(429, $busy['code'], '全站槽位满时不同 IP 的请求 -> 429');
+    eq('SERVER_BUSY', (string)($busy['json']['error'] ?? ''), '错误码是 SERVER_BUSY（不是 CONCURRENCY_LIMITED）');
+    eq('2', $busy['retry_after'], 'Retry-After 取 LIUYAO_LLM_QUEUE_RETRY');
+
+    // 客户端的排队轮询就长这样：再试两次，仍然是 SERVER_BUSY（说明没有在服务端 sleep 等槽）
+    $busyAgain = postLlm($d['base'], $tokenB, $hdrB);
+    eq('SERVER_BUSY', (string)($busyAgain['json']['error'] ?? ''), '再次轮询仍是 SERVER_BUSY（服务端不排队）');
+
+    $holderDone = drain($holder);
+    eq(200, $holderDone['code'], '占槽的请求正常完成');
+
+    // 3 次被挡 + 这次成功 = 4 次 HTTP，如果排队重试计配额，这里会是 QUOTA_EXCEEDED
+    $afterQueue = postLlm($d['base'], $tokenB, $hdrB);
+    eq(200, $afterQueue['code'], '排队失败不扣会话配额，槽位释放后能正常解卦');
 } finally {
     foreach ($sites as $site) {
         stopServer($site);

@@ -58,6 +58,8 @@ export interface AgentRunCallbacks {
   onCase: (agentCase: AgentCase) => void;
   onMeta?: (meta: { bengua: string; biangua: string; category: string; chartId: string }) => void;
   onStatus?: (status: 'thinking' | 'tool' | 'writing' | 'done') => void;
+  /** 全站并发满、进入排队轮询时回调；waitedMs 是已经等过的总时长 */
+  onQueue?: (waitedMs: number) => void;
 }
 
 export interface AgentRunResult {
@@ -135,37 +137,94 @@ function compact(messages: ChatMessage[], agentCase: AgentCase): ChatMessage[] {
   ];
 }
 
-async function callLlm(messages: ChatMessage[], signal?: AbortSignal): Promise<ChatMessage> {
-  const response = await authFetch('/llm.php', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      messages,
-      tools: AGENT_TOOLS,
-      tool_choice: 'auto',
-      stream: false,
-    }),
-    signal,
+/** 排队上限：超过就报错，避免用户对着"排队中"无限等下去 */
+const MAX_QUEUE_WAIT_MS = 300_000;
+/** 单次等待的上下限，防止服务端给个离谱的 Retry-After 把界面卡住 */
+const MIN_QUEUE_WAIT_MS = 2_000;
+const MAX_QUEUE_WAIT_MS_ONCE = 15_000;
+/** 抖动上限：同一批被挡的客户端会在同一秒醒来，不加抖动就是自己制造惊群 */
+const QUEUE_JITTER_MS = 1_000;
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
-  const text = await response.text();
-  let json: unknown;
-  try {
-    json = parseJsonLoose(text);
-  } catch {
-    throw new Error(`LLM 代理返回非 JSON：${text.slice(0, 200)}`);
+}
+
+export async function callLlm(
+  messages: ChatMessage[],
+  signal?: AbortSignal,
+  onQueue?: (waitedMs: number) => void,
+): Promise<ChatMessage> {
+  const startedAt = Date.now();
+  for (;;) {
+    // 超时必须按"单次请求"算，不能把排队等待也算进 120 秒里：
+    // 否则排队刚开始就会被超时打断，等于排队功能没用。
+    // 但 body 读取也必须留在超时之内：fetch 在"收到响应头"就 resolve，
+    // 一旦上游/反代发完头再把 body 挂住，光包 fetch 会一直挂到用户手动停止。
+    const { response, text } = await withTimeout(
+      async (s) => {
+        const r = await authFetch('/llm.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages,
+            tools: AGENT_TOOLS,
+            tool_choice: 'auto',
+            stream: false,
+          }),
+          signal: s,
+        });
+        return { response: r, text: await r.text() };
+      },
+      LLM_REQUEST_TIMEOUT_MS,
+      signal,
+    );
+    let json: unknown;
+    try {
+      json = parseJsonLoose(text);
+    } catch {
+      throw new Error(`LLM 代理返回非 JSON：${text.slice(0, 200)}`);
+    }
+    const obj = json as Record<string, unknown>;
+    if (!response.ok || obj.ok === false) {
+      // 全站并发满：服务端不排队（那会占住 PHP worker），约定用 429 + SERVER_BUSY +
+      // Retry-After 让客户端轮询。这是"排队"，不是"失败"，所以不往上抛。
+      if (response.status === 429 && String(obj.error ?? '') === 'SERVER_BUSY') {
+        const retryAfter = Number(response.headers.get('Retry-After') ?? '5');
+        const base = Math.max(MIN_QUEUE_WAIT_MS, Math.round((Number.isFinite(retryAfter) ? retryAfter : 5) * 1000));
+        const wait = Math.min(MAX_QUEUE_WAIT_MS_ONCE, base) + Math.floor(Math.random() * QUEUE_JITTER_MS);
+        const waited = Date.now() - startedAt;
+        if (waited + wait <= MAX_QUEUE_WAIT_MS) {
+          onQueue?.(waited);
+          await sleep(wait, signal);
+          continue;
+        }
+        throw new Error('排队时间过长，请稍后再试');
+      }
+      throw new Error(String(obj.message ?? `LLM 请求失败：HTTP ${response.status}`));
+    }
+    const choices = obj.choices as Array<{ message?: ChatMessage }> | undefined;
+    const message = choices?.[0]?.message;
+    if (!message) throw new Error('LLM 返回缺少 choices[0].message');
+    return {
+      role: 'assistant',
+      content: message.content ?? null,
+      tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls : undefined,
+    };
   }
-  const obj = json as Record<string, unknown>;
-  if (!response.ok || obj.ok === false) {
-    throw new Error(String(obj.message ?? `LLM 请求失败：HTTP ${response.status}`));
-  }
-  const choices = obj.choices as Array<{ message?: ChatMessage }> | undefined;
-  const message = choices?.[0]?.message;
-  if (!message) throw new Error('LLM 返回缺少 choices[0].message');
-  return {
-    role: 'assistant',
-    content: message.content ?? null,
-    tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls : undefined,
-  };
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -222,7 +281,7 @@ export async function runAgent(
 
     let message: ChatMessage;
     try {
-      message = await withTimeout((s) => callLlm(messages, s), LLM_REQUEST_TIMEOUT_MS, signal);
+      message = await callLlm(messages, signal, callbacks.onQueue);
     } catch (err) {
       if (signal?.aborted) return { status: 'aborted' };
       const text = isTimeoutError(err)

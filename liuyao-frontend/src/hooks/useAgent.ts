@@ -113,6 +113,21 @@ export function useAgent(): UseAgentReturn {
       setTrace((prev) => [...prev, item]);
     };
 
+    // 全站并发满时 runAgent 会进来轮询；每 15 秒最多记一条，避免把推理过程刷满。
+    let lastQueueTrace = 0;
+    const appendQueueTrace = (waitedMs: number) => {
+      const now = Date.now();
+      if (now - lastQueueTrace < 15_000) return;
+      lastQueueTrace = now;
+      appendTrace({
+        id: `queue-${now.toString(36)}`,
+        type: 'queue',
+        // 文案自带秒数，就不再给 durationMs——它会被渲染成 "150000ms"，
+        // 而这里的值其实是"累计已等"，不是单次耗时。
+        label: `并发已满，正在排队（已等 ${Math.round(waitedMs / 1000)} 秒）`,
+      });
+    };
+
     const applyCase = (agentCase: AgentCase) => {
       setSnippets([...agentCase.evidence]);
       if (agentCase.audit) setAudit(agentCase.audit);
@@ -146,6 +161,7 @@ export function useAgent(): UseAgentReturn {
             setPhase(s);
             if (s === 'done') setStatus('done');
           },
+          onQueue: appendQueueTrace,
         },
         ac.signal,
         resume,
