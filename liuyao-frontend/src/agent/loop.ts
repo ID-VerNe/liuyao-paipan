@@ -7,6 +7,7 @@ import type {
 import { AGENT_TOOLS, executeTool } from './tools';
 import { parseJsonLoose } from '../lib/parseJson';
 import { authFetch } from '../lib/session';
+import { LLM_REQUEST_TIMEOUT_MS, isTimeoutError, withTimeout } from './timeout';
 
 interface ChatToolCall {
   id: string;
@@ -220,10 +221,14 @@ export async function runAgent(
 
     let message: ChatMessage;
     try {
-      message = await callLlm(messages, signal);
+      message = await withTimeout((s) => callLlm(messages, s), LLM_REQUEST_TIMEOUT_MS, signal);
     } catch (err) {
       if (signal?.aborted) return { status: 'aborted' };
-      const text = err instanceof Error ? err.message : 'LLM 请求失败';
+      const text = isTimeoutError(err)
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : 'LLM 请求失败';
       callbacks.onTrace({ id: traceId('error'), type: 'error', label: text, ok: false });
       return { status: 'error', error: text };
     }
@@ -276,6 +281,8 @@ export async function runAgent(
         durationMs,
       });
       callbacks.onCase(agentCase);
+
+      if (name === 'save_draft' && result.ok) callbacks.onStatus?.('writing');
 
       messages.push({
         role: 'tool',
