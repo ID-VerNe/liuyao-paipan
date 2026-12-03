@@ -409,6 +409,56 @@ $toolRec = $store->read($toolSession['id']);
 eq(2, (int)($toolRec['tool_calls'] ?? 0), '工具调用计数写入会话');
 eq(0, (int)($toolRec['requests'] ?? 0), '工具调用不消耗 /llm.php 的请求额度');
 
+// ---------------------------------------------------------------- SessionStore 引文额度
+echo "[SessionStore 引文额度]\n";
+$kbSession = $store->create('4.4.4.4', 'UA-K');
+$kbSid = $kbSession['id'];
+eq(0, $store->kbChars($kbSid), '新会话引文字符数为 0');
+
+// 额度 200：120 + 30 = 150 放行
+$kb1 = $store->consumeKbChars($kbSid, 120, 200);
+eq(true, $kb1['ok'], '额度内第一次记账放行');
+eq(120, $kb1['kb_chars'] ?? null, '记账返回累计值');
+$kb2 = $store->consumeKbChars($kbSid, 30, 200);
+eq(150, $kb2['kb_chars'] ?? null, '第二次累加');
+eq(150, $store->kbChars($kbSid), '字符数落在会话记录里');
+
+// 这一笔会超（150 + 60 > 200）：必须拒绝，且**不能累加**
+$kb3 = $store->consumeKbChars($kbSid, 60, 200);
+eq(false, $kb3['ok'], '超额的记账被拒');
+eq('REFERENCE_BUDGET', $kb3['error'] ?? '', '超额错误码 REFERENCE_BUDGET');
+eq(150, $store->kbChars($kbSid), '超额那笔不落账（判断与自增在同一临界区）');
+
+// 正好用满不算超
+$kb4 = $store->consumeKbChars($kbSid, 50, 200);
+eq(200, $kb4['kb_chars'] ?? null, '正好用满额度放行');
+eq(false, $store->consumeKbChars($kbSid, 1, 200)['ok'], '用满后 1 个字符也拒');
+
+eq(true, $store->consumeKbChars($kbSid, 0, 200)['ok'], '0 字符不判断额度');
+eq(200, $store->consumeKbChars($kbSid, 0, 200)['kb_chars'] ?? null, '0 字符只回当前值、不写盘');
+eq(true, $store->consumeKbChars($kbSid, 99999, 0)['ok'], '额度 0 = 不限');
+eq(100199, $store->kbChars($kbSid), '不限档仍然记账（便于排查用量）');
+
+eq('SESSION_NOT_FOUND', $store->consumeKbChars(0, 10, 200)['error'] ?? '', '无效会话 id 回 SESSION_NOT_FOUND');
+eq('SESSION_NOT_FOUND', $store->consumeKbChars(999999, 10, 200)['error'] ?? '', '会话不存在回 SESSION_NOT_FOUND（fail-closed）');
+eq(0, $store->kbChars(999999), '缺失会话读字符数按 0');
+
+ok($store->consumeKbRead($kbSid, 2)['ok'] === true, '展开次数 1');
+ok($store->consumeKbRead($kbSid, 2)['ok'] === true, '展开次数 2');
+eq('REFERENCE_BUDGET', $store->consumeKbRead($kbSid, 2)['error'] ?? '', '第 3 次展开被限');
+eq(2, (int)($store->read($kbSid)['kb_reads'] ?? 0), '超限的请求不计数');
+ok($store->consumeKbRead($kbSid, 0)['ok'] === true, '展开上限 0 = 不限');
+eq(2, (int)($store->read($kbSid)['kb_reads'] ?? 0), '不限档不写 kb_reads');
+eq('SESSION_NOT_FOUND', $store->consumeKbRead(999999, 2)['error'] ?? '', '会话不存在回 SESSION_NOT_FOUND');
+
+// 坏会话文件不能当成"清零重来"：failOnCorrupt 让 updateJson 直接返回 null，
+// 否则文件会被重写成 {}，顺手把 refs / tool_calls 一起清掉
+$corruptSid = $store->create('5.5.5.5', 'UA-CORRUPT')['id'];
+file_put_contents($sdir . '/sess-' . $corruptSid . '.json', '{broken json');
+eq('STORAGE_UNAVAILABLE', $store->consumeKbChars($corruptSid, 10, 200)['error'] ?? '', '坏会话文件记账 fail-closed');
+eq('{broken json', (string)@file_get_contents($sdir . '/sess-' . $corruptSid . '.json'), '坏文件不被重写覆盖');
+@unlink($sdir . '/sess-' . $corruptSid . '.json');
+
 // ---------------------------------------------------------------- Quota 工具分钟窗口
 echo "[Quota 工具分钟窗口]\n";
 $toolQuota = new Quota($secRoot . '/quota-tool', ['tool_req_min_ip' => 2]);
@@ -443,6 +493,35 @@ ok(!isset($denied['data']['reference']['text']), '被拒时不返回正文');
 eq(true, $gated->dispatch('read_reference', ['chunk_id' => 1])['ok'] ?? null, '检索过的片段可展开');
 eq('REFERENCE_FORBIDDEN', $gated->dispatch('read_reference', ['chunk_id' => 999])['error'] ?? '', '不存在的 id 同样报禁止（不泄露存在性）');
 eq('BAD_REFERENCE', $gated->dispatch('read_reference', [])['error'] ?? '', '缺 chunk_id 报 BAD_REFERENCE');
+
+// ---------------------------------------------------------------- ToolService 检索词白名单
+echo "[ToolService 检索词白名单]\n";
+$termSvc = new ToolService([], $kbRoot);
+$mixed = $termSvc->dispatch('search_references', ['terms' => ['用神', '生造词甲'], 'limit' => 3]);
+eq(['用神'], $mixed['data']['terms'] ?? null, '非词表词被丢弃，只留词表内术语');
+ok(($mixed['warnings'] ?? []) !== [], '丢弃时给 warnings');
+ok(in_array(1, array_map(fn($s) => (int)($s['id'] ?? -1), $mixed['data']['snippets'] ?? []), true), '丢弃后仍命中片段');
+
+$capped = $termSvc->dispatch('search_references', ['terms' => ['用神', '月建', '日辰', '应期', '旬空']]);
+eq(3, count($capped['data']['terms'] ?? []), 'terms 一次最多 3 个');
+eq(['用神', '月建', '日辰'], $capped['data']['terms'] ?? null, '按原顺序截断');
+
+$allDropped = $termSvc->dispatch('search_references', ['terms' => ['甲甲乙乙', '丙丙丁丁']]);
+eq(true, $allDropped['ok'] ?? null, '检索词全被丢弃仍是成功信封');
+eq([], $allDropped['data']['terms'] ?? null, '检索词全被丢弃时 terms 为空');
+eq([], $allDropped['data']['snippets'] ?? null, '检索词全被丢弃时不返回片段');
+ok(in_array('lookup_rule', $allDropped['next'] ?? [], true), '检索词全被丢弃时建议改查规则');
+
+// 不传 terms 时仍按 query 自动取词，不能因为白名单把默认路径也砍了
+$auto = $termSvc->dispatch('search_references', ['query' => '用神']);
+eq(['用神'], $auto['data']['terms'] ?? null, '不传 terms 时自动取词仍生效');
+
+// id 解析只有一处：tools.php 的额度闸也用它，两边各写一份就会漂（`id` 别名漏在闸外，
+// 次数闸就形同虚设——评审实测过 6 次 {"id":1} 全部拿到正文）
+eq(1, ToolService::referenceId(['chunk_id' => 1]), 'referenceId 认 chunk_id');
+eq(2, ToolService::referenceId(['id' => 2]), 'referenceId 认历史别名 id');
+eq(-1, ToolService::referenceId([]), '缺 id 回 -1（不发请求给不存在的片段）');
+eq(1, ToolService::referenceId(['chunk_id' => 1, 'id' => 9]), '两个都给时 chunk_id 优先');
 
 // 知识库缺失属于“可公开异常”：给 KB_NOT_BUILT，但文案里不能出现命令 / 文件名 / 路径
 $emptyRoot = sys_get_temp_dir() . '/liuyao-no-kb-' . bin2hex(random_bytes(4));

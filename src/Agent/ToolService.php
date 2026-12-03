@@ -425,12 +425,21 @@ class ToolService
         return $this->envelope('规则：' . implode('、', array_map(fn($s) => $s['title'], $res['sections'])), $res, [], ['search_references']);
     }
 
+    /**
+     * 显式 terms 一次最多用几个。
+     *
+     * 词表只有两百来个，命中靠 limit 收口；这里限个数是防"一次塞几千个词白跑一遍打分"，
+     * 也顺手让模型的检索意图更明确。
+     */
+    private const MAX_SEARCH_TERMS = 3;
+
     private function searchReferences(array $args): array
     {
         $query = trim((string)($args['query'] ?? ''));
         $limit = max(1, min(5, (int)($args['limit'] ?? 3)));
         $terms = $args['terms'] ?? [];
         if (!is_array($terms)) $terms = [];
+        $explicit = (bool)$terms;
         if (!$terms) {
             $kb = new KnowledgeBase($this->root);
             foreach ($kb->vocabulary() as $t) {
@@ -441,18 +450,61 @@ class ToolService
             }
         }
         $terms = array_values(array_unique(array_map('strval', $terms)));
-        $snippets = (new KnowledgeBase($this->root))->search($terms, $limit, 2);
+        $kb = new KnowledgeBase($this->root);
+        $warnings = [];
+        if ($explicit) {
+            // 只认词表里的词：词表是有限的（两百来个），不在表里的词本来也打不出分，
+            // 放行只会让调用方白跑一遍循环。
+            $vocab = array_flip($kb->vocabulary());
+            $kept = [];
+            $dropped = [];
+            foreach ($terms as $t) {
+                if (isset($vocab[$t])) { $kept[] = $t; } else { $dropped[] = $t; }
+            }
+            if (count($kept) > self::MAX_SEARCH_TERMS) {
+                $dropped = array_merge($dropped, array_slice($kept, self::MAX_SEARCH_TERMS));
+                $kept = array_slice($kept, 0, self::MAX_SEARCH_TERMS);
+            }
+            if ($dropped) {
+                $warnings[] = '以下检索词不在词表内或超出个数上限（' . self::MAX_SEARCH_TERMS . '），已忽略：'
+                    . implode('、', array_slice($dropped, 0, 8));
+            }
+            $terms = $kept;
+        }
+        if (!$terms) {
+            return $this->envelope(
+                '没有可用的检索词，请改用词表内的术语，或直接给 query',
+                ['query' => $query, 'terms' => [], 'snippets' => []],
+                [],
+                ['lookup_rule'],
+                $warnings
+            );
+        }
+        $snippets = $kb->search($terms, $limit, 2);
         return $this->envelope(
             $snippets ? '检索到 ' . count($snippets) . ' 条原典片段' : '未检索到直接相关的原文',
             ['query' => $query, 'terms' => $terms, 'snippets' => $snippets],
             [],
-            $snippets ? ['read_reference'] : ['lookup_rule']
+            $snippets ? ['read_reference'] : ['lookup_rule'],
+            $warnings
         );
+    }
+
+    /**
+     * 从参数里取片段 id：`chunk_id` 是主名，`id` 是历史别名。
+     *
+     * 这个解析必须只有一处。tools.php 的额度闸要按 id 判断"这次展开该不该扣次数"，
+     * 如果它只认 `chunk_id` 而这里认两个名字，模型改用 `{"id":1}` 就能绕过次数闸
+     * （评审实测：READS=2 时连发 6 次 `{"id":1}` 全部拿到正文）。
+     */
+    public static function referenceId(array $args): int
+    {
+        return (int)($args['chunk_id'] ?? $args['id'] ?? -1);
     }
 
     private function readReference(array $args): array
     {
-        $id = (int)($args['chunk_id'] ?? $args['id'] ?? -1);
+        $id = self::referenceId($args);
         if ($id < 0) return $this->error('BAD_REFERENCE', '需要 chunk_id', ['search_references']);
         // 只放行本会话检索到过的片段：否则可以拿 id 遍历整本书（枚举存在性 + 抓正文）
         if ($this->canReadRef !== null && !($this->canReadRef)($id)) {

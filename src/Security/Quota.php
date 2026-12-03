@@ -11,6 +11,13 @@ namespace LiuYao\Security;
  *   - 每 IP 每日 token        LIUYAO_MAX_TOKENS_PER_IP_DAY （默认 0 = 不限）
  *   - 全局每日 token          LIUYAO_MAX_TOKENS_GLOBAL_DAY （默认 0 = 不限）
  *
+ * 知识库取证另有两个按 session 的额度（见 SessionStore）：
+ *   - 每 session 引文字符数      LIUYAO_MAX_KB_CHARS_PER_SESSION （默认 40000）
+ *   - 每 session 原文展开次数    LIUYAO_MAX_KB_READS_PER_SESSION （默认 40）
+ * 这两项治的是"按词遍历整本参考书"，不是防单次滥用：全库正文约 180 万字，单会话 40000 字符
+ * 约合 2%。注意它是 **per session**：会话可重新签发（默认 30 次/小时/IP），所以按人封顶还要
+ * 靠 per-IP 维度，见 deploy/SECURITY-CHECKLIST.md 残余风险第 8 条。
+ *
  * 另有请求体上限（LIUYAO_MAX_API_PAYLOAD_BYTES / LIUYAO_MAX_TOOL_PAYLOAD_BYTES）与签发频率上限。
  * 请求体上限是**硬上限**，没有"0 = 不限"档：0 会被压到 1 字节（"不限体积"本身就是 DoS 面）。
  *
@@ -37,6 +44,8 @@ class Quota
             'mint_hour_ip' => self::envInt('LIUYAO_MAX_MINT_PER_HOUR_IP', 30),
             'tool_req_min_ip' => self::envInt('LIUYAO_MAX_TOOL_REQ_PER_MIN_IP', 60),
             'tool_calls_session' => self::envInt('LIUYAO_MAX_TOOL_CALLS_PER_SESSION', 240),
+            'kb_chars_session' => self::envInt('LIUYAO_MAX_KB_CHARS_PER_SESSION', 40000),
+            'kb_reads_session' => self::envInt('LIUYAO_MAX_KB_READS_PER_SESSION', 40),
             'tool_payload_bytes' => self::envInt('LIUYAO_MAX_TOOL_PAYLOAD_BYTES', 2000000),
             'api_req_min_ip' => self::envInt('LIUYAO_MAX_API_REQ_PER_MIN_IP', 120),
             'api_payload_bytes' => self::envInt('LIUYAO_MAX_API_PAYLOAD_BYTES', 8192),

@@ -55,6 +55,8 @@ function StartApp([int]$port, [string]$siteDir, [hashtable]$limits) {
     Remove-Item Env:LIUYAO_MAX_TOOL_REQ_PER_MIN_IP -ErrorAction SilentlyContinue
     Remove-Item Env:LIUYAO_MAX_TOOL_CALLS_PER_SESSION -ErrorAction SilentlyContinue
     Remove-Item Env:LIUYAO_MAX_TOOL_PAYLOAD_BYTES -ErrorAction SilentlyContinue
+    Remove-Item Env:LIUYAO_MAX_KB_CHARS_PER_SESSION -ErrorAction SilentlyContinue
+    Remove-Item Env:LIUYAO_MAX_KB_READS_PER_SESSION -ErrorAction SilentlyContinue
     foreach ($key in $limits.Keys) {
         Set-Item -Path "env:$key" -Value ([string]$limits[$key])
     }
@@ -144,6 +146,12 @@ try {
     $ids = @($r.Json.data.snippets | ForEach-Object { [int]$_.id })
     Check '检索命中片段' ($ids.Count -ge 1 -and $ids -contains 1)
 
+    # 量出"一次检索到底记了多少字"，后面 server F 用它当额度；写死数字会让改 fixture 的
+    # 人莫名其妙踩红。CJK 都在 BMP 内，UTF-16 长度与字符数一致。
+    $oneSearchChars = 0
+    foreach ($s in @($r.Json.data.snippets)) { $oneSearchChars += ([string]$s.text).Length }
+    Check '取得单次检索字符数' ($oneSearchChars -gt 0)
+
     $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'read_reference'; args = @{ chunk_id = 1 } }
     Check '会话内片段可展开' ($r.Code -eq 200 -and $r.Json.ok -eq $true)
     Check '展开带正文' ([string]$r.Json.data.reference.text -match '用神旺相')
@@ -232,6 +240,72 @@ try {
     $r = CallApi $baseD 'POST' '/tools.php' $tokD $big
     Check '超大请求体 -> 413' ($r.Code -eq 413)
     Check '超大错误码 PAYLOAD_TOO_LARGE' ([string]$r.Json.error -eq 'PAYLOAD_TOO_LARGE')
+
+    Write-Output '=== 检索词白名单（server A）==='
+    $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'search_references'; args = @{ terms = @('用神', '根本不在词表里的生造词') } }
+    Check '生造词不报错，仍是 200' ($r.Code -eq 200 -and $r.Json.ok -eq $true)
+    Check '生造词被丢弃，只留词表内术语' ((@($r.Json.data.terms) -join ',') -eq '用神')
+    Check '丢弃的检索词进 warnings' ((@($r.Json.warnings) -join '') -match '已忽略')
+    Check '丢弃后仍能检索到片段' (@($r.Json.data.snippets | ForEach-Object { [int]$_.id }) -contains 1)
+
+    $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'search_references'; args = @{ terms = @('用神', '月建', '日辰', '应期', '旬空') } }
+    Check '超出个数上限被截断到 3 个' (@($r.Json.data.terms).Count -eq 3)
+    Check '截断的检索词进 warnings' ((@($r.Json.warnings) -join '') -match '上限')
+
+    $r = CallApi $baseA 'POST' '/tools.php' $tokA @{ tool = 'search_references'; args = @{ terms = @('全是生造词甲', '全是生造词乙') } }
+    Check '检索词全被丢弃仍是 200 信封' ($r.Code -eq 200 -and $r.Json.ok -eq $true)
+    Check '检索词全被丢弃时 terms 为空' (@($r.Json.data.terms).Count -eq 0)
+    Check '检索词全被丢弃时不返回片段' (@($r.Json.data.snippets).Count -eq 0)
+    Check '检索词全被丢弃时建议改走 lookup_rule' (@($r.Json.next) -contains 'lookup_rule')
+
+    Write-Output '=== 引文字符额度（server F：正好够一次检索）==='
+    StartApp 18106 $site @{ LIUYAO_MAX_KB_CHARS_PER_SESSION = "$oneSearchChars" }
+    $baseF = 'http://127.0.0.1:18106'
+    WaitReady $baseF
+    $tokF = GetToken $baseF
+    $r = CallApi $baseF 'POST' '/tools.php' $tokF @{ tool = 'search_references'; args = @{ query = '用神' } }
+    Check '额度内检索回正文' ($r.Json.ok -eq $true -and [string]$r.Json.data.snippets[0].text -match '用神旺相')
+    Check '响应不泄漏 kb_chars 内部字段' (-not ($r.Raw -match 'kb_chars'))
+
+    $r = CallApi $baseF 'POST' '/tools.php' $tokF @{ tool = 'search_references'; args = @{ query = '用神' } }
+    Check '额度用尽后仍返回命中清单' ($r.Code -eq 200 -and @($r.Json.data.snippets).Count -ge 1)
+    Check '额度用尽后片段不带正文' ($null -eq @($r.Json.data.snippets)[0].text)
+    Check '额度用尽后 snippets 仍是 JSON 数组' ($r.Raw -match '"snippets":\[')
+    Check '额度用尽后提示引用额度' ((@($r.Json.warnings) -join '') -match '额度已用尽')
+    Check '额度用尽后建议改走 lookup_rule' (@($r.Json.next) -contains 'lookup_rule')
+
+    # 第一次检索已经记过 chunk 1 的 ref，这里要证明"字符额度用尽"能盖过 ref 的存在
+    $r = CallApi $baseF 'POST' '/tools.php' $tokF @{ tool = 'read_reference'; args = @{ chunk_id = 1 } }
+    Check '额度用尽后已 ref 过的片段也展开不了' ([string]$r.Json.error -eq 'REFERENCE_BUDGET')
+    Check '额度用尽后展开失败不带正文' ($null -eq $r.Json.data)
+
+    Write-Output '=== 原文展开次数（server G：2 次）==='
+    StartApp 18107 $site @{ LIUYAO_MAX_KB_CHARS_PER_SESSION = '0'; LIUYAO_MAX_KB_READS_PER_SESSION = '2' }
+    $baseG = 'http://127.0.0.1:18107'
+    WaitReady $baseG
+    $tokG = GetToken $baseG
+    $r = CallApi $baseG 'POST' '/tools.php' $tokG @{ tool = 'search_references'; args = @{ query = '用神' } }
+    Check '字符额度 0 表示不限' ($r.Json.ok -eq $true -and [string]$r.Json.data.snippets[0].text -match '用神旺相')
+    $r1 = CallApi $baseG 'POST' '/tools.php' $tokG @{ tool = 'read_reference'; args = @{ chunk_id = 1 } }
+    $r2 = CallApi $baseG 'POST' '/tools.php' $tokG @{ tool = 'read_reference'; args = @{ chunk_id = 1 } }
+    Check '额度内前 2 次展开成功' ($r1.Json.ok -eq $true -and $r2.Json.ok -eq $true)
+    Check '第 2 次展开仍带正文' ([string]$r2.Json.data.reference.text -match '用神旺相')
+    $r3 = CallApi $baseG 'POST' '/tools.php' $tokG @{ tool = 'read_reference'; args = @{ chunk_id = 1 } }
+    Check '第 3 次展开 -> 200 信封' ($r3.Code -eq 200)
+    Check '第 3 次展开错误码 REFERENCE_BUDGET' ([string]$r3.Json.error -eq 'REFERENCE_BUDGET')
+    Check '第 3 次展开不带正文' ($null -eq $r3.Json.data)
+    Check '超出次数后不泄漏内部文案' (-not ($r3.Raw -match 'Exception|src\\|kb reads per session'))
+
+    # read_reference 同时认 chunk_id 和 id（历史别名）；闸若只认 chunk_id，
+    # 改用 {"id": N} 就能把次数闸绕空。换新会话单独验一遍。
+    $tokG2 = GetToken $baseG
+    $r = CallApi $baseG 'POST' '/tools.php' $tokG2 @{ tool = 'search_references'; args = @{ query = '用神' } }
+    Check '别名用例：新会话检索成功' ($r.Json.ok -eq $true)
+    $b1 = CallApi $baseG 'POST' '/tools.php' $tokG2 @{ tool = 'read_reference'; args = @{ id = 1 } }
+    $b2 = CallApi $baseG 'POST' '/tools.php' $tokG2 @{ tool = 'read_reference'; args = @{ id = 1 } }
+    $b3 = CallApi $baseG 'POST' '/tools.php' $tokG2 @{ tool = 'read_reference'; args = @{ id = 1 } }
+    Check 'id 别名前 2 次展开成功' ($b1.Json.ok -eq $true -and $b2.Json.ok -eq $true)
+    Check 'id 别名第 3 次同样被次数闸拦住' ([string]$b3.Json.error -eq 'REFERENCE_BUDGET')
 } finally {
     foreach ($p in $procs) {
         if ($p -and -not $p.HasExited) {
