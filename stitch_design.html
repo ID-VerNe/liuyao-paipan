@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>六爻排盘 - 传统周易占卜</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700;900&amp;family=Public+Sans:wght@400;500;600&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        primary: "#8B2500", // Cinnabar Red
+                        secondary: "#2C2C2C", // Ink
+                        background: "#F5F0E8", // Xuan Paper
+                        border: "#D4C5B0", // Light Ink
+                        text: "#3A3A3A", // Dark Ink
+                        gold: "#B8860B" // Gold
+                    },
+                    borderRadius: {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                    fontFamily: {
+                        headline: ["Noto Serif SC", "serif"],
+                        display: ["Noto Serif SC", "serif"],
+                        body: ["Noto Serif SC", "serif"],
+                        label: ["Public Sans", "sans-serif"]
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        body {
+            background-color: #F5F0E8;
+            font-family: 'Noto Serif SC', serif;
+            color: #3A3A3A;
+        }
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .hexagram-symbol {
+            font-family: "Noto Serif SC", serif;
+            line-height: 1;
+        }
+        .badge-shi { background-color: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; }
+        .badge-ying { background-color: #FEE2E2; color: #B91C1C; border: 1px solid #FECACA; }
+        .yao-active { background-color: #FEF3C7; }
+        .table-alt-row:nth-child(even) { background-color: rgba(212, 197, 176, 0.1); }
+    </style>
+</head>
+<body class="min-h-screen">
+<!-- TopNavBar -->
+<header class="bg-[#F5F0E8] dark:bg-zinc-900 border-b border-[#D4C5B0] dark:border-zinc-700 sticky top-0 z-50">
+<div class="flex justify-between items-center px-6 py-4 max-w-[960px] mx-auto w-full">
+<div class="text-2xl font-headline font-bold text-[#8B2500] dark:text-[#FF4D00]">六爻排盘</div>
+<nav class="hidden md:flex gap-8 items-center">
+<a class="font-headline font-bold text-headline-sm text-[#8B2500] border-b-2 border-[#8B2500] pb-1 cursor-pointer active:opacity-80 transition-colors" href="#">新排盘</a>
+<a class="font-headline font-bold text-headline-sm text-[#3A3A3A] dark:text-zinc-400 hover:text-[#8B2500] transition-colors cursor-pointer active:opacity-80" href="#">排盘历史</a>
+<a class="font-headline font-bold text-headline-sm text-[#3A3A3A] dark:text-zinc-400 hover:text-[#8B2500] transition-colors cursor-pointer active:opacity-80" href="#">易学课堂</a>
+</nav>
+<div class="flex items-center gap-4">
+<span class="material-symbols-outlined cursor-pointer text-[#3A3A3A] hover:text-[#8B2500]">settings</span>
+<span class="material-symbols-outlined cursor-pointer text-[#3A3A3A] hover:text-[#8B2500]">help</span>
+</div>
+</div>
+</header>
+<main class="max-w-[960px] mx-auto px-4 py-12 space-y-8">
+<!-- Section 1: Top Header -->
+<div class="text-center space-y-4">
+<h1 class="text-5xl font-black text-[#8B2500] tracking-widest">六爻排盘</h1>
+<p class="text-xs tracking-tighter text-[#3A3A3A] opacity-80 font-label">
+                纳甲 · 世应 · 六亲 · 六神 · 伏神 · 月卦身 · 反吟伏吟 · 十二长生 · 三合局
+            </p>
+<div class="w-16 h-1 bg-[#8B2500] mx-auto mt-6"></div>
+</div>
+<!-- Section 2: Time Info Card -->
+<section class="bg-white rounded-xl p-8 border border-[#D4C5B0] shadow-sm relative overflow-hidden">
+<div class="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
+<span class="text-8xl material-symbols-outlined">calendar_today</span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+<div class="space-y-1">
+<span class="text-xs text-[#8B2500] font-bold">起卦时间</span>
+<p class="text-lg font-bold">2024年10月24日 14:30</p>
+</div>
+<div class="space-y-1">
+<span class="text-xs text-[#8B2500] font-bold">干支历</span>
+<p class="text-lg font-bold">甲辰年 甲戌月 丙寅日</p>
+</div>
+<div class="space-y-1">
+<span class="text-xs text-[#8B2500] font-bold">旬空信息</span>
+<p class="text-lg font-bold text-[#8B2500]">戌亥 (日空)</p>
+</div>
+<div class="space-y-1">
+<span class="text-xs text-[#8B2500] font-bold">月建日辰</span>
+<p class="text-lg font-bold">月建：戌 | 日辰：寅</p>
+</div>
+</div>
+</section>
+<!-- Section 3: Hexagram Display Area -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+<!-- Original Hexagram -->
+<div class="bg-white rounded-xl p-8 border border-[#D4C5B0] text-center space-y-4">
+<div class="text-xs font-bold text-white bg-[#8B2500] inline-block px-3 py-1 rounded-full">本卦</div>
+<h2 class="text-3xl font-bold">地水师</h2>
+<div class="text-7xl text-[#B8860B] py-4 hexagram-symbol">
+                    ☷<br/>☵
+                </div>
+<div class="flex justify-center gap-4 text-sm font-bold text-[#3A3A3A]">
+<span>坎宫</span>
+<span>归魂卦</span>
+<span>五行：水</span>
+</div>
+</div>
+<!-- Transformed Hexagram -->
+<div class="bg-white rounded-xl p-8 border border-[#D4C5B0] text-center space-y-4">
+<div class="text-xs font-bold text-[#8B2500] border border-[#8B2500] inline-block px-3 py-1 rounded-full">变卦</div>
+<h2 class="text-3xl font-bold">雷水解</h2>
+<div class="text-7xl text-[#B8860B] py-4 hexagram-symbol">
+                    ☳<br/>☵
+                </div>
+<div class="flex justify-center gap-4 text-sm font-bold text-[#3A3A3A]">
+<span>震宫</span>
+<span>五行：木</span>
+<span>初爻变</span>
+</div>
+</div>
+</div>
+<!-- Section 4: Detailed Yao Table -->
+<section class="bg-white rounded-xl border border-[#D4C5B0] overflow-hidden shadow-sm">
+<div class="overflow-x-auto">
+<table class="w-full text-left text-sm"><thead><tr class="bg-[#F5F0E8] border-b border-[#D4C5B0]"><th class="px-2 py-4 font-bold text-[#8B2500] text-center">爻位</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">世应</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">动静</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">爻象</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">六神</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">地支</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">五行</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">六亲</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">十二长生</th><th class="px-2 py-4 font-bold text-[#8B2500] text-center">伏神</th></tr></thead><tbody class="divide-y divide-[#D4C5B0]/30"><tr class="table-alt-row"><td class="px-2 py-4 text-center">六爻</td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded badge-ying text-xs">应</span></td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded bg-gray-100 text-gray-500 text-xs">静</span></td><td class="px-2 py-4 font-bold text-xl text-center">⚋</td><td class="px-2 py-4 text-center">青龙</td><td class="px-2 py-4 text-center">酉</td><td class="px-2 py-4 text-center">金</td><td class="px-2 py-4 text-center">子孙</td><td class="px-2 py-4 text-center">病</td><td class="px-2 py-4 text-gray-400 text-center">--</td></tr><tr class="table-alt-row"><td class="px-2 py-4 text-center">五爻</td><td class="px-2 py-4 text-center">--</td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded bg-gray-100 text-gray-500 text-xs">静</span></td><td class="px-2 py-4 font-bold text-xl text-center">⚋</td><td class="px-2 py-4 text-center">玄武</td><td class="px-2 py-4 text-center">亥</td><td class="px-2 py-4 text-center">水</td><td class="px-2 py-4 text-center">兄弟</td><td class="px-2 py-4 text-center">临官</td><td class="px-2 py-4 text-gray-400 text-center">--</td></tr><tr class="table-alt-row"><td class="px-2 py-4 text-center">四爻</td><td class="px-2 py-4 text-center">--</td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded bg-gray-100 text-gray-500 text-xs">静</span></td><td class="px-2 py-4 font-bold text-xl text-center">⚋</td><td class="px-2 py-4 text-center">白虎</td><td class="px-2 py-4 text-center">丑</td><td class="px-2 py-4 text-center">土</td><td class="px-2 py-4 text-center">官鬼</td><td class="px-2 py-4 text-center">冠带</td><td class="px-2 py-4 text-gray-400 text-center">--</td></tr><tr class="table-alt-row"><td class="px-2 py-4 text-center">三爻</td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded badge-shi text-xs">世</span></td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded bg-gray-100 text-gray-500 text-xs">静</span></td><td class="px-2 py-4 font-bold text-xl text-center">⚋</td><td class="px-2 py-4 text-center">螣蛇</td><td class="px-2 py-4 text-center">午</td><td class="px-2 py-4 text-center">火</td><td class="px-2 py-4 text-center">父母</td><td class="px-2 py-4 text-center">胎</td><td class="px-2 py-4 text-gray-400 text-center">--</td></tr><tr class="table-alt-row"><td class="px-2 py-4 text-center">二爻</td><td class="px-2 py-4 text-center">--</td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded bg-gray-100 text-gray-500 text-xs">静</span></td><td class="px-2 py-4 font-bold text-xl text-center">⚊</td><td class="px-2 py-4 text-center">勾陈</td><td class="px-2 py-4 text-center">辰</td><td class="px-2 py-4 text-center">土</td><td class="px-2 py-4 text-center">官鬼</td><td class="px-2 py-4 text-center">养</td><td class="px-2 py-4 text-gray-400 text-center">--</td></tr><tr class="table-alt-row yao-active"><td class="px-2 py-4 text-center font-bold">初爻</td><td class="px-2 py-4 text-center">--</td><td class="px-2 py-4 text-center"><span class="px-2 py-0.5 rounded bg-[#8B2500] text-white text-xs">变</span></td><td class="px-2 py-4 font-bold text-xl text-center">⚋ ○</td><td class="px-2 py-4 text-center font-bold">朱雀</td><td class="px-2 py-4 text-center">寅</td><td class="px-2 py-4 text-center">木</td><td class="px-2 py-4 text-center">妻财</td><td class="px-2 py-4 text-center">长生</td><td class="px-2 py-4 text-[#8B2500] font-bold text-center">寅木 妻财</td></tr></tbody></table>
+</div>
+</section>
+<!-- Section 5: Enhanced Feature Cards -->
+<div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+<div class="bg-white p-4 rounded-xl border border-[#D4C5B0] shadow-sm text-center">
+<span class="text-xs text-[#8B2500] font-bold block mb-1">月卦身</span>
+<p class="font-bold">巳火 (父母)</p>
+</div>
+<div class="bg-white p-4 rounded-xl border border-[#D4C5B0] shadow-sm text-center">
+<span class="text-xs text-[#8B2500] font-bold block mb-1">伏神</span>
+<p class="font-bold">寅木 (妻财)</p>
+</div>
+<div class="bg-white p-4 rounded-xl border border-[#D4C5B0] shadow-sm text-center">
+<span class="text-xs text-[#8B2500] font-bold block mb-1">反吟伏吟</span>
+<p class="font-bold">坤震反吟</p>
+</div>
+<div class="bg-white p-4 rounded-xl border border-[#D4C5B0] shadow-sm text-center">
+<span class="text-xs text-[#8B2500] font-bold block mb-1">三合局</span>
+<p class="font-bold">寅午戌火局</p>
+</div>
+</div>
+<!-- Section 6: Footer Action -->
+<div class="flex flex-col items-center gap-6 pt-12">
+<button class="bg-[#8B2500] hover:bg-[#A32B00] text-white font-bold px-12 py-3 rounded-full transition-all active:scale-95 shadow-lg flex items-center gap-2">
+<span class="material-symbols-outlined text-sm">content_copy</span>
+                复制全部 (Markdown)
+            </button>
+<p class="text-xs text-[#3A3A3A] opacity-60">
+                提示：本系统基于京氏易传与增删卜易纳甲理论体系
+            </p>
+</div>
+</main>
+<!-- Footer -->
+<footer class="w-full py-8 border-t border-[#D4C5B0] dark:border-zinc-800 mt-12">
+<div class="max-w-[960px] mx-auto flex flex-col items-center gap-4 text-center">
+<p class="font-label text-label-sm text-[#3A3A3A] dark:text-zinc-500">
+                © 2024 六爻排盘 - 传承易经智慧
+            </p>
+<div class="flex gap-6">
+<a class="font-label text-label-sm text-[#3A3A3A] hover:underline hover:text-[#8B2500]" href="#">关于我们</a>
+<a class="font-label text-label-sm text-[#3A3A3A] hover:underline hover:text-[#8B2500]" href="#">隐私协议</a>
+<a class="font-label text-label-sm text-[#3A3A3A] hover:underline hover:text-[#8B2500]" href="#">联系支持</a>
+</div>
+</div>
+</footer>
+<!-- SideNavBar (Mobile Trigger Hidden, Logic for Web Presence) -->
+<div class="fixed left-0 top-0 h-screen w-16 md:w-64 bg-[#F5F0E8] border-r border-[#D4C5B0] hidden lg:flex flex-col p-4 transition-all">
+<div class="mb-8 px-2">
+<div class="text-xl font-headline text-[#8B2500] font-black">六爻</div>
+<div class="text-[10px] text-[#3A3A3A] opacity-60">传承周易占卜</div>
+</div>
+<nav class="flex flex-col gap-2 flex-grow">
+<div class="flex items-center gap-3 p-3 bg-[#8B2500] text-white rounded-lg cursor-pointer transition-all scale-95 active:scale-90">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">edit_square</span>
+<span class="font-label text-sm">新排盘</span>
+</div>
+<div class="flex items-center gap-3 p-3 text-[#3A3A3A] hover:bg-[#D4C5B0]/30 rounded-lg cursor-pointer transition-all scale-95 active:scale-90">
+<span class="material-symbols-outlined">history</span>
+<span class="font-label text-sm">历史记录</span>
+</div>
+<div class="flex items-center gap-3 p-3 text-[#3A3A3A] hover:bg-[#D4C5B0]/30 rounded-lg cursor-pointer transition-all scale-95 active:scale-90">
+<span class="material-symbols-outlined">auto_awesome</span>
+<span class="font-label text-sm">常用神煞</span>
+</div>
+<div class="flex items-center gap-3 p-3 text-[#3A3A3A] hover:bg-[#D4C5B0]/30 rounded-lg cursor-pointer transition-all scale-95 active:scale-90">
+<span class="material-symbols-outlined">person</span>
+<span class="font-label text-sm">个人中心</span>
+</div>
+</nav>
+<div class="pt-4 border-t border-[#D4C5B0]">
+<div class="flex items-center gap-3 p-2">
+<div class="w-8 h-8 rounded-full bg-[#8B2500]/20 flex items-center justify-center">
+<span class="material-symbols-outlined text-[#8B2500]">account_circle</span>
+</div>
+<div class="text-xs">
+<p class="font-bold">易友528</p>
+<p class="opacity-60">普通会员</p>
+</div>
+</div>
+</div>
+</div>
+<!-- Decorative Corner Elements -->
+<div class="fixed top-0 left-0 w-32 h-32 pointer-events-none opacity-5">
+<div class="w-full h-full bg-cover" data-alt="A subtle traditional Chinese ink brush painting texture of clouds and mountains in monochrome ink on aged yellow paper. The style is minimalist and ancient, fading into the background." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuAaUArT46u21-HPFWywApPXlRA-WLU3AFJixJ2bI6jdBvOb03O3gwK5vB0ZF22Gea02ofPn2geqo7VW-_NxETIV3_ljUZlOyrNGh5sbnSeviF0MqOzHzHStxMu7aY9JX-ZA4Y7FUOrwUg_TUfDIEGG9u5Wed-vZRIWU-wUg4kqBm2rWfhtruWZn0L3r_mZWNMoKAyLy2Zg7dFwNMeLbXUHKO2B2crDhGD_fSHHoYSrMdTUQzwIwU1Uo7JaxTMUfTRpfB3_KVmsvMK8')"></div>
+</div>
+<div class="fixed bottom-0 right-0 w-48 h-48 pointer-events-none opacity-5">
+<div class="w-full h-full bg-cover" data-alt="A stylized circular Bagua symbol in traditional Chinese paper-cut style. The lines are delicate and classical, rendered in a faded cinnabar red tone on a textured parchment background." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuDfmdcdtdVq4ZLaG1QB13qGlenQgecg5f1cipJxSMWxp7EZbaA7VoPYJL9Xvvr5Cnl-XSgXmXC-wxM4glhWbbjZ5sbotdnT2F_23mKcNR8luaBlH1RK7XgkX37-yUf0nVUKd19Hrv6YWy7QIM0596YAOdsH1-Gx0t4n23GfZeK_SGZrKhqM0ax6bdsE4UjtZDFMs2txf897OZ5mJceK4rD2zeyIZ9NGKL7BCpu2yttkgoGZHn8cg9Pg6ZHigjAWJPTsRljbdYK0Wvg')"></div>
+</div>
+<script>
+        // Simple Micro-interaction for the Markdown copy button
+        document.querySelector('button')?.addEventListener('click', function() {
+            const originalText = this.innerHTML;
+            this.innerHTML = '<span class="material-symbols-outlined text-sm">check</span> 已复制';
+            this.classList.add('bg-green-700');
+            setTimeout(() => {
+                this.innerHTML = originalText;
+                this.classList.remove('bg-green-700');
+            }, 2000);
+        });
+    </script>
+</body></html>
