@@ -95,3 +95,6 @@ jobs:
 
       - name: Security budget
         run: php tests/security_budget.php
+
+      - name: Security api e2e
+        run: php tests/security_api_e2e.php

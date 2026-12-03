@@ -242,6 +242,32 @@ ok($quota->consumeMint('3.3.3.3')['ok'] === true, '签发计数 1');
 ok($quota->consumeMint('3.3.3.3')['ok'] === true, '签发计数 2');
 eq('RATE_LIMITED', $quota->consumeMint('3.3.3.3')['error'] ?? '', '签发第 3 次被限');
 
+// /api.php 每分钟配额：与签发、工具调用分开计数，0 = 不限
+echo "[Quota /api.php 分钟配额]\n";
+$apiQuota = new Quota($secRoot . '/quota-api', ['api_req_min_ip' => 2]);
+ok($apiQuota->consumeApiMinuteIp('5.5.5.5')['ok'] === true, 'api 计数 1');
+ok($apiQuota->consumeApiMinuteIp('5.5.5.5')['ok'] === true, 'api 计数 2');
+eq('RATE_LIMITED', $apiQuota->consumeApiMinuteIp('5.5.5.5')['error'] ?? '', 'api 第 3 次被限');
+ok($apiQuota->consumeApiMinuteIp('6.6.6.6')['ok'] === true, 'api 不同 IP 独立计数');
+// 与签发 / 工具调用互不干扰：把 api 额度打满不影响同一 IP 的签发额度
+ok($apiQuota->consumeMint('5.5.5.5')['ok'] === true, 'api 额度耗尽不影响签发计数');
+// 分钟配额不能顺手把 token 预算也记一笔
+eq(0, $apiQuota->tokensTodayIp('5.5.5.5'), 'api 限流不写 token 预算');
+
+$apiOff = new Quota($secRoot . '/quota-api-off', ['api_req_min_ip' => 0]);
+$apiOffAll = true;
+for ($i = 0; $i < 5; $i++) {
+    $apiOffAll = $apiOffAll && $apiOff->consumeApiMinuteIp('7.7.7.7')['ok'] === true;
+}
+ok($apiOffAll, 'api 配额 0 表示不限');
+eq(8192, (new Quota($secRoot . '/quota-api-default'))->limit('api_payload_bytes'), 'api 请求体默认上限 8KB');
+
+// 签发用独立桶：排盘额度打满不影响令牌续签
+$apiSplit = new Quota($secRoot . '/quota-api-split', ['api_req_min_ip' => 1]);
+ok($apiSplit->consumeApiMinuteIp('11.11.11.11')['ok'] === true, '排盘额度 1/1');
+eq('RATE_LIMITED', $apiSplit->consumeApiMinuteIp('11.11.11.11')['error'] ?? '', '排盘额度打满');
+ok($apiSplit->consumeApiSessionMinuteIp('11.11.11.11')['ok'] === true, '签发独立计数，不受排盘额度影响');
+
 eq(0, $quota->tokensTodayIp('8.8.8.8'), '初始 IP token 为 0');
 $quota->recordTokens('8.8.8.8', 60);
 eq(60, $quota->tokensTodayIp('8.8.8.8'), 'IP token 累计 60');

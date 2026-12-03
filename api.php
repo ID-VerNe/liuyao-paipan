@@ -6,6 +6,13 @@
  * GET /api.php — 随机生成并返回排盘结果
  * POST /api.php — 传入自定义爻值，返回排盘结果
  *   Body: { "coins": [6,7,8,9,7,8] } 或 { "coins": "random" }
+ *
+ * GET /api.php?action=session — 签发 / 续签会话令牌（供 /llm.php、/tools.php 认证）
+ *
+ * 这是全站唯一免令牌的写入口，所以限额也放在这里（限额定义见 src/Security/Quota.php）：
+ *   - 每 IP 每分钟请求数 LIUYAO_MAX_API_REQ_PER_MIN_IP（默认 120）
+ *   - 请求体上限      LIUYAO_MAX_API_PAYLOAD_BYTES（默认 8KB，排盘只需要几百字节）
+ *   - POST 只接受 application/json
  */
 
 ini_set('display_errors', 0);
@@ -16,48 +23,98 @@ require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\ChartTool;
 use LiuYao\Agent\PublicToolException;
+use LiuYao\Security\Quota;
 use LiuYao\Security\RequestGuard;
 
 header_remove('X-Powered-By');
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
+/**
+ * @param array<string, mixed> $payload
+ */
+function api_reply(int $status, array $payload): void
+{
+    http_response_code($status);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function api_error(int $status, string $error, string $message = ''): void
+{
+    $payload = ['ok' => false, 'error' => $error];
+    if ($message !== '') {
+        $payload['message'] = $message;
+    }
+    api_reply($status, $payload);
+}
+
+$method = (string)($_SERVER['REQUEST_METHOD'] ?? 'GET');
+
+if ($method === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
 
 try {
+    $quota = new Quota();
+    $limits = $quota->limits();
+    $maxBytes = max(1, (int)($limits['api_payload_bytes'] ?? 8192));
+    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+
+    // 1) 每 IP 每分钟配额：放在读取 body 与排盘之前，超限不消耗任何算力。
+    //    签发走单独的桶，避免共享出口里排盘把令牌续签挤掉。
+    $isSession = (($_GET['action'] ?? '') === 'session');
+    $minute = $isSession ? $quota->consumeApiSessionMinuteIp($ip) : $quota->consumeApiMinuteIp($ip);
+    if (!$minute['ok']) {
+        $error = (string)($minute['error'] ?? 'RATE_LIMITED');
+        if ($error === 'STORAGE_UNAVAILABLE') {
+            api_error(503, $error, '限额服务暂不可用，请稍后再试');
+        }
+        header('Retry-After: 60');
+        api_error(429, $error, '请求过于频繁，请稍后再试');
+    }
+
     // 会话令牌签发 / 续签：/llm.php 与 /tools.php 认证用。
     // 令牌只放在响应体里，不进 Cookie、不进 URL，避免被日志或缓存带出去。
-    if (($_GET['action'] ?? '') === 'session') {
-        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
-            http_response_code(405);
+    if ($isSession) {
+        if ($method !== 'GET') {
             header('Allow: GET');
-            echo json_encode(['ok' => false, 'error' => 'METHOD_NOT_ALLOWED'], JSON_UNESCAPED_UNICODE);
-            exit;
+            api_error(405, 'METHOD_NOT_ALLOWED');
         }
         header('Cache-Control: no-store');
         $issued = (new RequestGuard())->issue($_SERVER);
         if (!$issued['ok']) {
-            http_response_code((int)($issued['status'] ?? 401));
-            echo json_encode(['ok' => false, 'error' => $issued['error'] ?? 'UNAUTHORIZED'], JSON_UNESCAPED_UNICODE);
-            exit;
+            api_error((int)($issued['status'] ?? 401), (string)($issued['error'] ?? 'UNAUTHORIZED'));
         }
-        echo json_encode([
+        api_reply(200, [
             'ok' => true,
             'data' => [
                 'token' => $issued['token'],
                 'expires_at' => $issued['expires_at'],
                 'ttl' => $issued['ttl'],
             ],
-        ], JSON_UNESCAPED_UNICODE);
-        exit;
+        ]);
     }
 
     $input = [];
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
-        $raw = file_get_contents('php://input');
+    if ($method === 'POST') {
+        // 2) 体积：先看 Content-Length，避免把超大 body 读进内存
+        $declared = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+        if ($declared > $maxBytes) {
+            api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
+        }
+        // 3) 类型：这个接口只吃 JSON，别为表单 / 纯文本白解析一遍
+        $type = strtolower(trim((string)(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''))[0])));
+        if ($type !== 'application/json') {
+            api_error(415, 'UNSUPPORTED_MEDIA_TYPE', '只接受 application/json');
+        }
+        // 4) 按上限读：chunked（有 Transfer-Encoding、无 Content-Length）时
+        //    也只有这一次读上限兜着；两者都没有的畸形请求 PHP 视为空 body。
+        $raw = (string)file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+        if (strlen($raw) > $maxBytes) {
+            api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
+        }
         $input = json_decode($raw ?: '{}', true) ?: [];
     }
 
@@ -75,6 +132,7 @@ try {
     }
 
     $response = ChartTool::cast($coins);
+    http_response_code(200);
     echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 } catch (PublicToolException $e) {
     // 输入校验失败：400 + 安全错误码，不回内部细节
