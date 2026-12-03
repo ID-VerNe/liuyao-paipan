@@ -7,7 +7,7 @@ import { useWaitSeconds } from '../../hooks/useWaitSeconds';
 import { useHistory } from '../../hooks/useHistory';
 import type { HistoryEntry } from '../../lib/history';
 import { copyText } from '../../lib/clipboard';
-import { buildCopyMarkdown, valueLabel } from '../../lib/copy';
+import { buildCopyMarkdown, canCopyChart, valueLabel } from '../../lib/copy';
 import TimeInfo from '../molecules/TimeInfo';
 import HexagramCard from '../molecules/HexagramCard';
 import YaoTable from '../molecules/YaoTable';
@@ -173,7 +173,8 @@ export default function HomePage({ result: propResult }: HomePageProps) {
       ].filter((f) => f.value)
     : [];
 
-  const canCopy = !useFallback && interpretStatus === 'done' && Boolean(interpretMarkdown.trim());
+  // 排盘成功即可复制盘面与问题；解卦完成后复制文本自动追加完整解卦稿。
+  const canCopy = canCopyChart(effectiveResult, useFallback);
   const hasChart = Boolean(effectiveResult && !useFallback);
   const hasQuestion = !useFallback && (Boolean(effectiveResult) || (!loading && !error));
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { mockResult } from '../data/mockData';
-import { buildCopyMarkdown, valueLabel } from './copy';
+import { buildCopyMarkdown, canCopyChart, valueLabel } from './copy';
 import type { InterpretStatus } from '../types/agent';
 
 const COINS = [9, 7, 8, 6, 7, 8] as const;
@@ -24,8 +24,32 @@ describe('valueLabel', () => {
   });
 });
 
+describe('canCopyChart 复制入口门禁', () => {
+  it('排盘成功且非示例盘：无需解卦即可复制', () => {
+    expect(canCopyChart(mockResult, false)).toBe(true);
+  });
+
+  it('无排盘结果：不可复制', () => {
+    expect(canCopyChart(undefined, false)).toBe(false);
+    expect(canCopyChart(null, false)).toBe(false);
+  });
+
+  it('示例盘：不可复制', () => {
+    expect(canCopyChart(mockResult, true)).toBe(false);
+  });
+});
+
 describe('buildCopyMarkdown 复制门禁', () => {
-  it('done + 非空稿：追加 # 问题 与 # 解卦 及正文', () => {
+  it('排盘后（idle）：复制文本含排盘与问题，不含解卦', () => {
+    const markdown = build();
+    expect(markdown).toContain('# 排盘');
+    expect(markdown).toContain('# 问题');
+    expect(markdown).toContain('这次合作能否成？');
+    expect(markdown).toContain('## 本卦: 地水师');
+    expect(markdown).not.toContain('# 解卦');
+  });
+
+  it('done + 非空稿：追加 # 解卦 及正文，问题保留', () => {
     const markdown = build({
       interpretStatus: 'done',
       interpretMarkdown: '卦主忧心此事，官鬼持世，宜守待时。',
@@ -36,10 +60,11 @@ describe('buildCopyMarkdown 复制门禁', () => {
     expect(markdown).toContain('官鬼持世，宜守待时。');
   });
 
-  it('done + 空白稿：不追加解卦段', () => {
+  it('done + 空白稿：不追加解卦段，仍保留问题', () => {
     const markdown = build({ interpretStatus: 'done', interpretMarkdown: '   ' });
     expect(markdown).not.toContain('# 解卦');
-    expect(markdown).not.toContain('# 问题');
+    expect(markdown).toContain('# 问题');
+    expect(markdown).toContain('这次合作能否成？');
   });
 
   it('aborted + 半成品：不进入复制', () => {
@@ -70,7 +95,7 @@ describe('buildCopyMarkdown 复制门禁', () => {
   });
 
   it('问题为空：占位为「（未填写）」', () => {
-    const markdown = build({ question: '   ', interpretStatus: 'done', interpretMarkdown: '已成之卦。' });
+    const markdown = build({ question: '   ' });
     expect(markdown).toContain('（未填写）');
   });
 
