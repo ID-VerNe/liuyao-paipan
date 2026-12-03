@@ -17,6 +17,11 @@ const AUDIT_LABELS: Record<string, string> = {
 
 const GENDERS = ['未指定', '男', '女'] as const;
 
+const BUSY_COPY_REASON_ID = 'interpret-copy-busy-reason';
+const BUSY_START_REASON_ID = 'interpret-start-busy-reason';
+const BUSY_COPY_REASON = '正在重新排盘，完成前不能复制当前解卦稿。';
+const BUSY_START_REASON = '正在重新排盘，完成前不能开始新的解卦。';
+
 function stringify(value: unknown): string {
   try {
     return JSON.stringify(value, null, 2);
@@ -110,6 +115,7 @@ export default function InterpretPanel({
   }, [status, onStatusChange]);
 
   const running = status === 'running';
+  const startBusyDisabled = busy && !running;
   const hasResult = markdown.length > 0;
   const toolCalls = trace.filter((t) => t.type === 'tool_call').length;
   const progressText = toolCalls > 0
@@ -157,7 +163,8 @@ export default function InterpretPanel({
         : '开始解卦';
 
   return (
-    <section aria-busy={running} className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+    <>
+      {/* live region 必须在 aria-busy 容器外，否则 busy 期间播报会被推迟到结束。 */}
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {error
           ? ''
@@ -171,6 +178,7 @@ export default function InterpretPanel({
                   ? '解卦已停止。'
                   : ''}
       </p>
+    <section aria-busy={running} className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-6 py-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -220,10 +228,14 @@ export default function InterpretPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <p id={BUSY_START_REASON_ID} className="sr-only">{BUSY_START_REASON}</p>
+          <p id={BUSY_COPY_REASON_ID} className="sr-only">{BUSY_COPY_REASON}</p>
           <button
             type="button"
             onClick={handleStart}
-            disabled={status === 'paused' || (!running && !question.trim()) || (busy && !running)}
+            disabled={status === 'paused' || (!running && !question.trim()) || startBusyDisabled}
+            title={startBusyDisabled ? BUSY_START_REASON : undefined}
+            aria-describedby={startBusyDisabled ? BUSY_START_REASON_ID : undefined}
             className={`min-h-11 rounded-full px-6 py-2.5 text-sm font-semibold transition-colors active:scale-[0.98] motion-reduce:transform-none ${
               running
                 ? 'bg-secondary text-white hover:opacity-90'
@@ -237,6 +249,8 @@ export default function InterpretPanel({
               type="button"
               onClick={handleCopy}
               disabled={busy}
+              title={busy ? BUSY_COPY_REASON : undefined}
+              aria-describedby={busy ? BUSY_COPY_REASON_ID : undefined}
               className={`flex min-h-11 items-center gap-2 rounded-full border px-4 py-2.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                 copyError
                   ? 'border-red-200 bg-red-50 text-red-700'
@@ -444,5 +458,6 @@ export default function InterpretPanel({
         </p>
       </div>
     </section>
+    </>
   );
 }
