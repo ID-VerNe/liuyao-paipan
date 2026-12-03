@@ -3,11 +3,13 @@
 /**
  * 服务端 LLM 代理入口
  *
- * GET  ?action=health  只返回 { hasKey: bool }（不回模型名 / base_url / 推理档位）
+ * GET  ?action=health  只返回 { hasKey, gate, unlocked }（不回模型名 / base_url / 推理档位）
  * POST { messages, tools?, tool_choice? }
  *
  * 认证：X-Liuyao-Token（由 /api.php?action=session 签发），服务端校验 HMAC 签名、
  *       会话过期与 IP/UA 绑定；不再存在“无 Origin 直接放行”的匿名通道。
+ * 解锁：配置了访问口令时还要求 X-Liuyao-Unlock（由 /api.php?action=unlock 签发），
+ *       没解锁只有排盘可用（#71）。
  * 配额：每 session 请求数、每 IP 小时请求数、每 IP 日 token、全局日 token，
  *       以及**并发槽位**（每 IP / 全局各一档）——最后这条限的是"同时在跑几个"，
  *       只限次数挡不住一个 240 秒的长请求占住 worker。
@@ -27,6 +29,7 @@ set_time_limit(240);
 require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\LlmProxy;
+use LiuYao\Security\AccessGate;
 use LiuYao\Security\ClientIp;
 use LiuYao\Security\LlmRequestValidator;
 use LiuYao\Security\RequestGuard;
@@ -65,8 +68,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
     $action = $_GET['action'] ?? '';
     header('Content-Type: application/json; charset=utf-8');
     if ($action === 'health') {
-        // 只暴露“服务端是否配了 key”，模型名 / 推理档位 / 网关地址一律不对外
-        echo json_encode(['ok' => true, 'data' => ['hasKey' => $proxy->hasKey()]], JSON_UNESCAPED_UNICODE);
+        // 只暴露"服务端是否配了 key"与"要不要口令"，模型名 / 推理档位 / 网关地址一律不对外
+        $healthGate = new AccessGate();
+        echo json_encode([
+            'ok' => true,
+            'data' => [
+                'hasKey' => $proxy->hasKey(),
+                // 前端据此决定"没票据时要不要弹口令框"：没配口令的部署不该被拦
+                'gate' => $healthGate->enabled(),
+                'unlocked' => $healthGate->enabled() ? $healthGate->read($_SERVER)['ok'] : true,
+            ],
+        ], JSON_UNESCAPED_UNICODE);
         exit;
     }
     echo json_encode(['ok' => false, 'error' => 'UNKNOWN_ACTION'], JSON_UNESCAPED_UNICODE);
@@ -89,6 +101,16 @@ $sid = (int)$auth['sid'];
 // 真实客户端 IP：反代场景下 REMOTE_ADDR 是代理地址，直接拿来当限额键会塌缩成单桶
 $ip = ClientIp::ip($_SERVER);
 $limits = $guard->quota()->limits();
+
+// 1.5) 访问口令（#71）：只有解锁过的访客能用解卦，没解锁的还能排盘（那走 /api.php）。
+//      放在槽位与配额之前——被挡住的请求不该占并发槽，也不该烧额度。
+$gate = new AccessGate();
+if ($gate->enabled()) {
+    $unlock = $gate->read($_SERVER);
+    if (!$unlock['ok']) {
+        llm_reply_error(403, 'LOCKED', '解卦需要先输入访问口令');
+    }
+}
 
 // 2) 并发槽位：限"同时在跑几个上游请求"。
 //    只限次数挡不住长请求——set_time_limit(240) 下一个请求就能占住一个 worker，

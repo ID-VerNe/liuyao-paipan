@@ -7,6 +7,7 @@ import type {
 import { AGENT_TOOLS, executeTool } from './tools';
 import { parseJsonLoose } from '../lib/parseJson';
 import { authFetch } from '../lib/session';
+import { UNLOCK_HEADER, UnlockRequiredError, clearUnlock, readUnlock } from '../lib/unlock';
 import { LLM_REQUEST_TIMEOUT_MS, isTimeoutError, withTimeout } from './timeout';
 
 interface ChatToolCall {
@@ -176,9 +177,14 @@ export async function callLlm(
     // 一旦上游/反代发完头再把 body 挂住，光包 fetch 会一直挂到用户手动停止。
     const { response, text } = await withTimeout(
       async (s) => {
+        const unlock = readUnlock();
         const r = await authFetch('/llm.php', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            // 没解锁就不带这个头，服务端回 403 LOCKED，由上层弹口令框
+            ...(unlock ? { [UNLOCK_HEADER]: unlock.ticket } : {}),
+          },
           body: JSON.stringify({
             messages,
             tools: AGENT_TOOLS,
@@ -200,6 +206,11 @@ export async function callLlm(
     }
     const obj = json as Record<string, unknown>;
     if (!response.ok || obj.ok === false) {
+      // 没解锁 / 票据被吊销：清掉本地票据，让上层重新弹框，而不是显示成解卦失败
+      if (response.status === 403 && String(obj.error ?? '') === 'LOCKED') {
+        clearUnlock();
+        throw new UnlockRequiredError();
+      }
       // 全站并发满：服务端不排队（那会占住 PHP worker），约定用 429 + SERVER_BUSY +
       // Retry-After 让客户端轮询。这是"排队"，不是"失败"，所以不往上抛。
       if (response.status === 429 && String(obj.error ?? '') === 'SERVER_BUSY') {

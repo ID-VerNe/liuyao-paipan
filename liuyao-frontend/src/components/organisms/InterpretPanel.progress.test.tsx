@@ -28,6 +28,7 @@ function makeReturn(overrides: Partial<UseAgentReturn>): UseAgentReturn {
     audit: null,
     pendingQuestion: null,
     error: null,
+    unlockRequired: false,
     start: vi.fn(),
     continueRun: vi.fn(),
     stop: vi.fn(),
