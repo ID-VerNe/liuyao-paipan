@@ -6,6 +6,7 @@ import { useDivination } from '../../hooks/useDivination';
 import { useHistory } from '../../hooks/useHistory';
 import type { HistoryEntry } from '../../lib/history';
 import { copyText } from '../../lib/clipboard';
+import { buildCopyMarkdown, valueLabel } from '../../lib/copy';
 import TimeInfo from '../molecules/TimeInfo';
 import HexagramCard from '../molecules/HexagramCard';
 import YaoTable from '../molecules/YaoTable';
@@ -22,13 +23,6 @@ import Icon from '../atoms/Icon';
 
 export interface HomePageProps {
   readonly result?: DivinationResult;
-}
-
-function valueLabel(value: number): string {
-  if (value === 6) return '老阴·动';
-  if (value === 7) return '少阳';
-  if (value === 8) return '少阴';
-  return '老阳·动';
 }
 
 export default function HomePage({ result: propResult }: HomePageProps) {
@@ -81,59 +75,13 @@ export default function HomePage({ result: propResult }: HomePageProps) {
   const handleCopy = useCallback(() => {
     if (!effectiveResult || useFallback) return;
 
-    const lines: string[] = [];
-    lines.push('# 排盘');
-    lines.push('');
-    lines.push(`**起卦时间**: ${effectiveResult.time}`);
-    lines.push(`**干支**: ${effectiveResult.ganzhi}`);
-    lines.push(`**旬空**: ${effectiveResult.xunkong}`);
-    lines.push('');
-    lines.push(`## 本卦: ${effectiveResult.bengua.name} (${effectiveResult.bengua.upperSymbol}${effectiveResult.bengua.lowerSymbol})`);
-    lines.push(`${effectiveResult.bengua.gongwei} (${effectiveResult.bengua.wuxing})`);
-    lines.push(`## 变卦: ${effectiveResult.biangua.name} (${effectiveResult.biangua.upperSymbol}${effectiveResult.biangua.lowerSymbol})`);
-    lines.push(`${effectiveResult.biangua.gongwei} (${effectiveResult.biangua.wuxing})`);
-    lines.push('');
-    if (coins && coins.length === 6) {
-      lines.push('## 起卦记录');
-      lines.push('');
-      lines.push(coins.map((value, index) => `${['初爻', '二爻', '三爻', '四爻', '五爻', '六爻'][index]} ${valueLabel(value)}`).join('；'));
-      lines.push('');
-    }
-    lines.push('## 六爻详情');
-    lines.push('| 爻位 | 世应 | 动静 | 爻象 | 六神 | 地支 | 五行 | 六亲 | 自坐长生 | 伏神 |');
-    lines.push('|------|------|------|------|------|------|------|------|----------|------|');
-    for (const yao of effectiveResult.yaos) {
-      const dong = yao.isMoving ? '动' : '静';
-      lines.push(`| ${yao.position} | ${yao.shiYing} | ${dong} | ${yao.symbol} | ${yao.animal} | ${yao.dizhi} | ${yao.wuxing} | ${yao.liuqin} | ${yao.shiErGong} | ${yao.fushen} |`);
-    }
-    lines.push('');
-
-    if (effectiveResult.yueGuaShen) {
-      lines.push(`**月卦身**: ${effectiveResult.yueGuaShen}`);
-    }
-    if (effectiveResult.fushen) {
-      lines.push(`**伏神**: ${effectiveResult.fushen}`);
-    }
-    if (effectiveResult.fanfuYin) {
-      lines.push(`**反吟伏吟**: ${effectiveResult.fanfuYin}`);
-    }
-    if (effectiveResult.sanhe) {
-      lines.push(`**三合局**: ${effectiveResult.sanhe}`);
-    }
-
-    // Only append a completed reading; partial drafts stay out of the copy.
-    if (interpretStatus === 'done' && interpretMarkdown.trim()) {
-      lines.push('');
-      lines.push('# 问题');
-      lines.push('');
-      lines.push(lockedQuestion.trim() || question.trim() || '（未填写）');
-      lines.push('');
-      lines.push('# 解卦');
-      lines.push('');
-      lines.push(interpretMarkdown.trim());
-    }
-
-    const markdown = lines.join('\n');
+    const markdown = buildCopyMarkdown(effectiveResult, {
+      question: lockedQuestion.trim() || question.trim(),
+      coins,
+      interpretMarkdown,
+      interpretStatus,
+      useFallback,
+    });
 
     void copyText(markdown).then(() => {
       setCopied(true);
