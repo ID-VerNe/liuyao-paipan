@@ -17,7 +17,8 @@ function tossLine(): CoinLine {
     return buffer[0] % 2 === 1 ? '背' : '字';
   });
   const backs = faces.filter((f) => f === '背').length;
-  const value = [6, 7, 8, 9][backs];
+  // 0 背=6 老阴，1 背=8 少阴，2 背=7 少阳，3 背=9 老阳。
+  const value = [6, 8, 7, 9][backs];
   return { faces, value };
 }
 

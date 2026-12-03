@@ -60,9 +60,11 @@ class LiuYaoService
         } elseif ($count_yin == 3) {
             return [0, 1, DomainConstants::LAO_YIN];
         } elseif ($count_yang == 2 && $count_yin == 1) {
-            return [0, 0, DomainConstants::SHAO_YIN];
-        } elseif ($count_yang == 1 && $count_yin == 2) {
+            // 7：二阳一阴，少阳，本卦阳、不变。
             return [1, 1, DomainConstants::SHAO_YANG];
+        } elseif ($count_yang == 1 && $count_yin == 2) {
+            // 8：一阳二阴，少阴，本卦阴、不变。
+            return [0, 0, DomainConstants::SHAO_YIN];
         }
         throw new \ValueError("无法确定的爻类型");
     }
@@ -118,13 +120,13 @@ class LiuYaoService
             $yao->six_animal = $six_animals[$i];
         }
 
-        // 十二长生（以爻自身地支为参照）
-        foreach ($yao_details as $i => $yao) {
-            $yao->shi_er_gong = $this->wuxingService->assignShiErGong($yao->wuxing, $yao->dizhi);
-        }
-
-        // 日支（用于三合局检测）
+        // 日支（用于十二长生参照与三合局检测）
         $day_zhi = $this->timeInfoService->getDayZhi($day_ganzhi);
+
+        // 十二长生（以本爻五行对日支，仅作辅助，不参与旺衰评分）
+        foreach ($yao_details as $i => $yao) {
+            $yao->shi_er_gong = $this->wuxingService->assignShiErGong($yao->wuxing, $day_zhi);
+        }
 
         // 构建本卦
         $bengua = new Gua($yao_details, $bengua_name, $bengua_xiang);

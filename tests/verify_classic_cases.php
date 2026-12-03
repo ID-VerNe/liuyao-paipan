@@ -14,7 +14,7 @@ function check($cond, $msg) { global $pass, $fail; if($cond) { $pass++; } else {
 $service = new LiuYaoService();
 
 echo "=== 案例1: 乾为天（八纯卦）《增删卜易》 ===\n";
-$r = $service->performLiuyaoDivination([8,8,8,8,8,8], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
+$r = $service->performLiuyaoDivination([7,7,7,7,7,7], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
 check($r->bengua->text === '乾为天', '卦名=乾为天');
 check($r->bengua->gongwei === '乾宫', '宫位=乾宫');
 check($r->bengua->wuxing === '金', '五行=金');
@@ -37,7 +37,7 @@ check($r->gua_shen['dizhi'] === '巳', '月卦身=巳');
 echo "  乾为天: 全部通过\n\n";
 
 echo "=== 案例2: 坤为地（八纯卦）《增删卜易》 ===\n";
-$r = $service->performLiuyaoDivination([7,7,7,7,7,7], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
+$r = $service->performLiuyaoDivination([8,8,8,8,8,8], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
 check($r->bengua->text === '坤为地', '卦名=坤为地');
 check($r->bengua->gongwei === '坤宫', '宫位=坤宫');
 check($r->bengua->wuxing === '土', '五行=土');
@@ -60,7 +60,7 @@ check($r->gua_shen['yao_index'] === 4, '卦身亥在五爻');
 echo "  坤为地: 全部通过\n\n";
 
 echo "=== 案例3: 水火既济（坎宫三世卦） ===\n";
-$coin = array_map(function($v) { return $v === 1 ? 8 : 7; }, [1,0,1,0,1,0]);
+$coin = array_map(function($v) { return $v === 1 ? 7 : 8; }, [1,0,1,0,1,0]);
 $r = $service->performLiuyaoDivination($coin, new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
 check($r->bengua->text === '水火既济', '卦名=水火既济');
 check($r->bengua->gongwei === '坎宫', '宫位=坎宫');
@@ -81,7 +81,7 @@ check($r->yao_details[5]->liuqin === '兄弟', '上爻子水=兄弟');  // 水�
 echo "  水火既济: 全部通过\n\n";
 
 echo "=== 案例4: 天地否（乾宫三世卦） ===\n";
-$coin = array_map(function($v) { return $v === 1 ? 8 : 7; }, [0,0,0,1,1,1]);
+$coin = array_map(function($v) { return $v === 1 ? 7 : 8; }, [0,0,0,1,1,1]);
 $r = $service->performLiuyaoDivination($coin, new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
 check($r->bengua->text === '天地否', '卦名=天地否');
 check($r->bengua->gongwei === '乾宫', '宫位=乾宫');
@@ -104,7 +104,7 @@ check(count($r->fushen_list) > 0, '有伏神');
 echo "  天地否: 全部通过\n\n";
 
 echo "=== 案例5: 风泽中孚（艮宫游魂卦） ===\n";
-$coin = array_map(function($v) { return $v === 1 ? 8 : 7; }, [1,1,0,0,1,1]);
+$coin = array_map(function($v) { return $v === 1 ? 7 : 8; }, [1,1,0,0,1,1]);
 $r = $service->performLiuyaoDivination($coin, new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
 check($r->bengua->text === '风泽中孚', '卦名=风泽中孚');
 check($r->bengua->gongwei === '艮宫', '宫位=艮宫');
@@ -117,15 +117,15 @@ check($r->yao_details[4]->dizhi === '巳', '五爻=巳(巽外)');
 check($r->yao_details[5]->dizhi === '卯', '上爻=卯(巽外)');
 echo "  风泽中孚: 全部通过\n\n";
 
-echo "=== 案例6: 十二长生验证 ===\n";
-$r = $service->performLiuyaoDivination([8,8,8,8,8,8], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
-check($r->yao_details[0]->shi_er_gong === '帝旺', '子水十二长生=帝旺');
-check($r->yao_details[1]->shi_er_gong === '临官', '寅木十二长生=临官');
-check($r->yao_details[2]->shi_er_gong === '墓', '辰土十二长生=墓');
-echo "  十二长生: 全部通过\n\n";
+echo "=== 案例6: 日建十二长生验证 ===\n";
+$r = $service->performLiuyaoDivination([7,7,7,7,7,7], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
+check($r->yao_details[0]->shi_er_gong === '绝', '子水对日建巳=绝');
+check($r->yao_details[1]->shi_er_gong === '病', '寅木对日建巳=病');
+check($r->yao_details[2]->shi_er_gong === '绝', '辰土对日建巳=绝');
+echo "  日建十二长生: 全部通过\n\n";
 
 echo "=== 案例7: 三合局验证 ===\n";
-$r = $service->performLiuyaoDivination([8,9,8,8,8,9], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
+$r = $service->performLiuyaoDivination([7,9,7,7,7,9], new DateTime('2026-07-30', new DateTimeZone('Asia/Shanghai')));
 echo "  本卦: {$r->bengua->text}\n";
 echo "  日支: " . mb_substr($r->divination_day_ganzhi, 1, 1) . "\n";
 if ($r->sanhe_info !== null) {

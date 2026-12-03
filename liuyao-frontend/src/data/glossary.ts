@@ -11,6 +11,6 @@ export const GLOSSARY_TERMS: readonly GlossaryTerm[] = [
   { term: '伏神', description: '本卦六亲不全时，藏在飞神之下的六亲，代表未显露的条件。' },
   { term: '月卦身', description: '以月建确定卦身，用来看事情的主体与落点。' },
   { term: '反吟伏吟', description: '动变后地支重复或相冲，常提示反复、停滞或旧事重提。' },
-  { term: '自坐长生', description: '地支在十二长生中的状态，用来辅助判断旺衰与气势。' },
+  { term: '日建长生', description: '以本爻五行对日支所得的十二长生状态，仅作辅助参考，不直接参与旺衰评分。' },
   { term: '三合局', description: '三个地支合成一局，代表力量聚合或事情形成合力。' },
 ];

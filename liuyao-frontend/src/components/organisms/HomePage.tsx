@@ -218,7 +218,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             六爻排盘
           </h1>
           <p className="font-label text-xs tracking-normal text-text-secondary">
-            纳甲 · 世应 · 六亲 · 六神 · 伏神 · 月卦身 · 反吟伏吟 · 自坐长生 · 三合局
+            纳甲 · 世应 · 六亲 · 六神 · 伏神 · 月卦身 · 反吟伏吟 · 日建长生 · 三合局
           </p>
           <div className="mx-auto mt-6 h-1 w-16 bg-primary" />
         </div>
