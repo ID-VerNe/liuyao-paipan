@@ -9,6 +9,8 @@
  */
 
 require_once __DIR__ . '/../autoloader.php';
+// 配额有两个后端：直接写 .json 只能覆盖 file 后端，这里统一用后端无关助手
+require_once __DIR__ . '/fixtures/quota_backend_helpers.php';
 
 use LiuYao\Security\Quota;
 use LiuYao\Security\Storage;
@@ -136,11 +138,11 @@ $free = new Quota($freeDir, ['tokens_ip_day' => 0, 'tokens_global_day' => 0]);
 $rFree = $free->reserveBudget('6.6.6.6', 100);
 ok(($rFree['ok'] ?? false) === true, '两个维度都 0（不限）→ 放行');
 ok(($rFree['reservation']['active'] ?? true) === false, '不限时不落盘、不做预留');
-ok(!is_file($freeDir . '/ip-' . hash('sha256', '6.6.6.6') . '.json'), '不限时没有写计数文件');
+ok(!quota_key_exists($free, $freeDir, 'ip-' . hash('sha256', '6.6.6.6')), '不限时没有写计数记录');
 
 $broken = new Quota($root . '/broken', ['tokens_ip_day' => 1000, 'tokens_global_day' => 0]);
 Storage::ensureDir($root . '/broken');
-file_put_contents($root . '/broken/ip-' . hash('sha256', '5.5.5.5') . '.json', 'not-json');
+quota_write_raw($broken, $root . '/broken', 'ip-' . hash('sha256', '5.5.5.5'), 'not-json');
 $rBroken = $broken->reserveBudget('5.5.5.5', 10);
 ok(($rBroken['ok'] ?? true) === false, '计数文件损坏 → 拒绝（fail-closed）');
 ok(in_array(($rBroken['error'] ?? ''), ['IP_BUDGET_EXCEEDED', 'STORAGE_UNAVAILABLE'], true), '错误码是预算类而非放行');

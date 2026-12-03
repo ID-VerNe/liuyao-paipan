@@ -22,12 +22,16 @@ namespace LiuYao\Security;
  * 请求体上限是**硬上限**，没有"0 = 不限"档：0 会被压到 1 字节（"不限体积"本身就是 DoS 面）。
  *
  * token 预算默认关闭；显式设置正数时才会在同一自然日内熔断。
- * 计数文件放在 Web 根之外；跨日自动归零。
+ *
+ * 计数落在 Web 根之外的目录里（默认 `LIUYAO_SEC_DIR/quota`）：默认用 SQLite 单库
+ * （`quota.sqlite`），`LIUYAO_QUOTA_BACKEND=file` 可回退到原来的 `*.json`；跨日自动归零。
+ * 存储选择与"为什么"见 `QuotaStoreFactory` / `SqliteQuotaStore`。
  */
 class Quota
 {
     private string $dir;
     private array $limits;
+    private QuotaStore $store;
 
     public function __construct(?string $dir = null, array $overrides = [])
     {
@@ -56,6 +60,20 @@ class Quota
             'llm_slot_ttl' => self::envInt('LIUYAO_LLM_SLOT_TTL', 300),
         ];
         $this->limits = array_merge($defaults, $overrides);
+        // 存储介质在这里定下来：auto 时优先 SQLite（见 QuotaStoreFactory），
+        // 显式 LIUYAO_QUOTA_BACKEND=sqlite 打不开库会直接抛异常，不静默降级。
+        $this->store = QuotaStoreFactory::create($this->dir);
+    }
+
+    /**
+     * 当前存储后端，测试与自检用（`'sqlite'` | `'file'`）。
+     *
+     * 公开它是因为"两种后端都要跑一遍"这件事必须能被断言，
+     * 否则测试会以为自己覆盖了 SQLite，实际一直在跑文件后端。
+     */
+    public function store(): QuotaStore
+    {
+        return $this->store;
     }
 
     /**
@@ -131,19 +149,19 @@ class Quota
 
     public function tokensTodayIp(string $ip): int
     {
-        return $this->todayTokens($this->file('ip-' . hash('sha256', $ip)));
+        return $this->todayTokens($this->ipKey($ip));
     }
 
     public function tokensTodayGlobal(): int
     {
-        return $this->todayTokens($this->file('global'));
+        return $this->todayTokens('global');
     }
 
     /**
      * 调用上游前的**只读**预检（保留给测试与诊断用）。
      *
      * 注意：它不是原子操作——并发时多个请求可能同时通过。真正防止超发的是
-     * `reserveBudget()`：在同一把锁里“检查 + 预留”。生产路径（`/llm.php`）已改用后者。
+     * `reserveBudget()`：在同一个存储事务里“检查 + 预留”。生产路径（`/llm.php`）已改用后者。
      *
      * limit <= 0 表示该维度不限；只有显式正数才会熔断。
      *
@@ -164,12 +182,13 @@ class Quota
     }
 
     /**
-     * 原子预留：在同一把锁里读完 IP 与全局计数，判断是否超预算，通过则把
+     * 原子预留：在同一事务里读完 IP 与全局计数，判断是否超预算，通过则把
      * 预计消耗计入两个计数器。这样并发请求不会都看到“还没超”而一起放行。
      *
-     * - 两个维度都是 0（不限）时不落盘、不加锁，返回 `active => false`；
-     * - 拿不到锁 / 写不了文件 → fail-closed（`STORAGE_UNAVAILABLE`）；
-     * - 计数文件损坏 → 视为已超预算（`tokensToday*()` 返回 PHP_INT_MAX）。
+     * - 两个维度都是 0（不限）时不落盘、不进事务，返回 `active => false`；
+     * - 拿不到锁 / 写不了存储 → fail-closed（`STORAGE_UNAVAILABLE`）；
+     * - 计数载荷损坏 → 同样 fail-closed（`STORAGE_UNAVAILABLE`）。只读路径
+     *   （`tokensToday*()`）遇到损坏仍按 `PHP_INT_MAX` = 已超预算处理。
      *
      * @return array{ok: bool, error?: string, reservation?: array{ip: string, reserved: int, active: bool}}
      */
@@ -182,28 +201,42 @@ class Quota
             return ['ok' => true, 'reservation' => ['ip' => $ip, 'reserved' => 0, 'active' => false]];
         }
 
-        $lock = $this->acquireBudgetLock();
-        if ($lock === null) {
+        $ipKey = $this->ipKey($ip);
+        $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
+        // 两个计数器必须落在同一个事务里"判超 + 累加"：拆成两次读改写的话，
+        // 并发请求会同时看到"还没超"而一起放行，超发的额度谁也追不回来。
+        // 判超时返回原样数据（不累加），避免被拒的请求也在账上留一笔。
+        $data = $this->store->updateMany(
+            [$ipKey, 'global'],
+            function (array $all) use ($ipKey, $ipLimit, $globalLimit, $estimated, $ip, &$result): array {
+                $ipData = self::rollDay($all[$ipKey] ?? []);
+                $globalData = self::rollDay($all['global'] ?? []);
+
+                if ($ipLimit > 0 && (int)$ipData['tokens'] + $estimated > $ipLimit) {
+                    $result = ['ok' => false, 'error' => 'IP_BUDGET_EXCEEDED'];
+                    return [$ipKey => $all[$ipKey] ?? [], 'global' => $all['global'] ?? []];
+                }
+                if ($globalLimit > 0 && (int)$globalData['tokens'] + $estimated > $globalLimit) {
+                    $result = ['ok' => false, 'error' => 'BUDGET_EXHAUSTED'];
+                    return [$ipKey => $all[$ipKey] ?? [], 'global' => $all['global'] ?? []];
+                }
+                if ($estimated <= 0) {
+                    // 没估算出用量就没什么可预留的：不落盘，结算时也直接跳过
+                    $result = ['ok' => true, 'reservation' => ['ip' => $ip, 'reserved' => 0, 'active' => true]];
+                    return [$ipKey => $all[$ipKey] ?? [], 'global' => $all['global'] ?? []];
+                }
+
+                $ipData['tokens'] = (int)$ipData['tokens'] + $estimated;
+                $globalData['tokens'] = (int)$globalData['tokens'] + $estimated;
+                $result = ['ok' => true, 'reservation' => ['ip' => $ip, 'reserved' => $estimated, 'active' => true]];
+                return [$ipKey => $ipData, 'global' => $globalData];
+            },
+            true
+        );
+        if ($data === null) {
             return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
         }
-        try {
-            if ($ipLimit > 0 && $this->tokensTodayIp($ip) + $estimated > $ipLimit) {
-                return ['ok' => false, 'error' => 'IP_BUDGET_EXCEEDED'];
-            }
-            if ($globalLimit > 0 && $this->tokensTodayGlobal() + $estimated > $globalLimit) {
-                return ['ok' => false, 'error' => 'BUDGET_EXHAUSTED'];
-            }
-            if ($estimated > 0) {
-                if (!$this->adjustTokens($this->tokenFileForIp($ip), $estimated)
-                    || !$this->adjustTokens($this->file('global'), $estimated)) {
-                    return ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
-                }
-            }
-            return ['ok' => true, 'reservation' => ['ip' => $ip, 'reserved' => $estimated, 'active' => true]];
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
+        return $result;
     }
 
     /**
@@ -226,17 +259,21 @@ class Quota
         if ($delta === 0) {
             return;
         }
-        $lock = $this->acquireBudgetLock();
-        if ($lock === null) {
-            error_log('liuyao: 预算结算拿不到锁，本次差额（' . $delta . '）未入账');
-            return;
-        }
-        try {
-            $this->adjustTokens($this->tokenFileForIp($ip), $delta);
-            $this->adjustTokens($this->file('global'), $delta);
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+        $ipKey = $this->ipKey($ip);
+        $data = $this->store->updateMany(
+            [$ipKey, 'global'],
+            function (array $all) use ($ipKey, $delta): array {
+                $ipData = self::rollDay($all[$ipKey] ?? []);
+                $globalData = self::rollDay($all['global'] ?? []);
+                $ipData['tokens'] = max(0, (int)$ipData['tokens'] + $delta);
+                $globalData['tokens'] = max(0, (int)$globalData['tokens'] + $delta);
+                return [$ipKey => $ipData, 'global' => $globalData];
+            },
+            true
+        );
+        if ($data === null) {
+            // 结算失败不回滚预留（已经放行过一次请求了），但必须留痕：差额会一直偏
+            error_log('liuyao: 预算结算失败，本次差额（' . $delta . '）未入账');
         }
     }
 
@@ -246,63 +283,34 @@ class Quota
         if ($tokens <= 0) {
             return;
         }
-        $this->bumpTokens($this->tokenFileForIp($ip), $tokens);
-        $this->bumpTokens($this->file('global'), $tokens);
-    }
-
-    private function tokenFileForIp(string $ip): string
-    {
-        return $this->file('ip-' . hash('sha256', $ip));
+        $this->bumpTokens($this->ipKey($ip), $tokens);
+        $this->bumpTokens('global', $tokens);
     }
 
     /**
-     * 预算操作专用锁：IP 与全局两个计数必须在同一临界区里判断+累加。
+     * 单个 IP 的计数键。
      *
-     * 20 路并发实测：直接 fopen($path, 'c') + flock 会偶发失败（约 1/20，8/8 的
-     * 失败样本都是 fopen 返回 false；'c' 本身不截断文件，不是"撞上截断层"）。
-     * reserveBudget 随即 fail-closed 回 STORAGE_UNAVAILABLE，生产上表现为正常
-     * 请求偶发 503，不能接受。
-     *
-     * 这里做有限重试：4 次尝试之间最多等 3+6+9 = 18ms（不是 30ms）；重试耗尽后
-     * **仍然返回 null**，保持 fail-closed，不把"拿不到锁"当成放行。这点额外开销
-     * 相对一次 LLM 请求可以忽略。
+     * 注意 `ip-<hash>` 这一个键同时承载两套字段：`consumeRequestIp()` 写
+     * `hour_start/hour_count`，预算路径写 `day/tokens`。两者本来就是同一份 payload，
+     * 迁库后必须继续是同一个键，不能按维度拆开——拆开会把"同一 IP 的计数"变成两份真相。
      */
-    private function acquireBudgetLock()
+    private function ipKey(string $ip): string
     {
-        Storage::ensureDir($this->dir);
-        $path = $this->dir . DIRECTORY_SEPARATOR . 'budget.lock';
-        for ($attempt = 0; $attempt < 4; $attempt++) {
-            $lock = @fopen($path, 'c');
-            if ($lock) {
-                if (flock($lock, LOCK_EX)) {
-                    return $lock;
-                }
-                fclose($lock);
-            }
-            if ($attempt < 3) {
-                usleep(3000 * ($attempt + 1));
-            }
-        }
-        return null;
+        return 'ip-' . hash('sha256', $ip);
     }
 
-    /** 计数增减（delta 可为负），跨日先归零，结果不低于 0 */
-    private function adjustTokens(string $file, int $delta): bool
+    /**
+     * 跨自然日归零，返回规范化副本（不改入参：判超失败时要把原样数据还回去）。
+     */
+    private static function rollDay(array $data): array
     {
-        $ok = Storage::updateJson($file, function (array $d) use ($delta, $file): array {
-            $day = date('Ymd');
-            if ((string)($d['day'] ?? '') !== $day) {
-                $d['day'] = $day;
-                $d['tokens'] = 0;
-            }
-            $d['tokens'] = max(0, (int)($d['tokens'] ?? 0) + $delta);
-            return $d;
-        }, true);
-        if ($ok === null) {
-            error_log('liuyao: 预算计数写入失败：' . basename($file));
-            return false;
+        $day = date('Ymd');
+        if ((string)($data['day'] ?? '') !== $day) {
+            $data['day'] = $day;
+            $data['tokens'] = 0;
         }
-        return true;
+        $data['tokens'] = max(0, (int)($data['tokens'] ?? 0));
+        return $data;
     }
 
     private function consumeHourly(string $name, int $limit): array
@@ -311,9 +319,9 @@ class Quota
         if ($limit <= 0) {
             return ['ok' => true, 'remaining' => -1];
         }
-        // 默认拒绝：拿不到锁/写不了文件时必须 fail-closed，不能放行
+        // 默认拒绝：拿不到锁/写不了存储时必须 fail-closed，不能放行
         $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
-        $data = Storage::updateJson($this->file($name), function (array $d) use ($limit, &$result): array {
+        $data = $this->store->update($name, function (array $d) use ($limit, &$result): array {
             $now = time();
             if ((int)($d['hour_start'] ?? 0) <= $now - 3600) {
                 $d['hour_start'] = $now;
@@ -336,7 +344,7 @@ class Quota
         return $result;
     }
 
-    /** 通用滑动窗口计数（窗口长度按秒），文件锁内判断+累加，失败即拒绝 */
+    /** 通用滑动窗口计数（窗口长度按秒），同一临界区内判断+累加，失败即拒绝 */
     private function consumeWindow(string $name, int $windowSeconds, int $limit): array
     {
         // limit <= 0 表示该维度不限
@@ -344,7 +352,7 @@ class Quota
             return ['ok' => true, 'remaining' => -1];
         }
         $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
-        $data = Storage::updateJson($this->file($name), function (array $d) use ($windowSeconds, $limit, &$result): array {
+        $data = $this->store->update($name, function (array $d) use ($windowSeconds, $limit, &$result): array {
             $now = time();
             if ((int)($d['window_start'] ?? 0) <= $now - $windowSeconds) {
                 $d['window_start'] = $now;
@@ -385,9 +393,9 @@ class Quota
         }
         $ttl = max(30, $ttlSeconds);
         $slot = bin2hex(random_bytes(8));
-        // 默认拒绝：拿不到锁/写不了文件时 fail-closed，与其它配额同向
+        // 默认拒绝：拿不到锁/写不了存储时 fail-closed，与其它配额同向
         $result = ['ok' => false, 'error' => 'STORAGE_UNAVAILABLE'];
-        $data = Storage::updateJson($this->file('slots-' . $name), function (array $d) use ($limit, $ttl, $slot, &$result): array {
+        $data = $this->store->update('slots-' . $name, function (array $d) use ($limit, $ttl, $slot, &$result): array {
             $now = time();
             $holders = [];
             foreach ((array)($d['holders'] ?? []) as $entry) {
@@ -423,7 +431,7 @@ class Quota
         if ($slot === '') {
             return;
         }
-        $ok = Storage::updateJson($this->file('slots-' . $name), function (array $d) use ($slot): array {
+        $ok = $this->store->update('slots-' . $name, function (array $d) use ($slot): array {
             $holders = [];
             foreach ((array)($d['holders'] ?? []) as $entry) {
                 $id = (string)($entry['id'] ?? '');
@@ -444,11 +452,8 @@ class Quota
     /** 当前占用数（不含已过期），只用于自检/测试，不参与判定。 */
     public function slotHolders(string $name, int $ttlSeconds): int
     {
-        $path = $this->file('slots-' . $name);
-        if (!is_file($path)) {
-            return 0;
-        }
-        $data = json_decode((string)@file_get_contents($path), true);
+        $data = $this->store->read('slots-' . $name);
+        // 读不出来（损坏/库不可用）按 0 处理：这个值只用于自检，不参与放行判断
         if (!is_array($data)) {
             return 0;
         }
@@ -464,9 +469,9 @@ class Quota
         return $count;
     }
 
-    private function bumpTokens(string $file, int $tokens): void
+    private function bumpTokens(string $name, int $tokens): void
     {
-        $ok = Storage::updateJson($file, function (array $d) use ($tokens): array {
+        $ok = $this->store->update($name, function (array $d) use ($tokens): array {
             $day = date('Ymd');
             if ((string)($d['day'] ?? '') !== $day) {
                 $d['day'] = $day;
@@ -480,24 +485,16 @@ class Quota
         }
     }
 
-    private function todayTokens(string $file): int
+    private function todayTokens(string $name): int
     {
-        if (!is_file($file)) {
-            return 0;
-        }
-        $data = Storage::readJson($file);
-        // 文件存在但读不出来：按“已超预算”处理，避免损坏文件变成放行后门
-        if (!is_array($data)) {
+        $data = $this->store->read($name);
+        // null = 键在但解不出来：按“已超预算”处理，避免损坏载荷变成放行后门
+        if ($data === null) {
             return PHP_INT_MAX;
         }
         if ((string)($data['day'] ?? '') !== date('Ymd')) {
             return 0;
         }
         return max(0, (int)($data['tokens'] ?? 0));
-    }
-
-    private function file(string $name): string
-    {
-        return $this->dir . DIRECTORY_SEPARATOR . $name . '.json';
     }
 }
