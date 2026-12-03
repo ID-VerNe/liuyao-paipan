@@ -350,6 +350,16 @@ echo "\n";
 
 echo "\n";
 
+// 2026-07-09 乙未月、甲申日，月支=未
+// 坤为地：初爻未、二爻巳、三爻卯、四爻丑、五爻亥、上爻酉
+// 三爻卯（老阴）、五爻亥（老阴）动，月建未引动 → 亥卯未木局
+$result_sanhe_month = $service->performLiuyaoDivination([8, 8, 6, 8, 6, 8], new DateTime('2026-07-09 12:00:00', new DateTimeZone('Asia/Shanghai')));
+assert_eq('坤为地', $result_sanhe_month->bengua->text, '月建三合局用例本卦=坤为地');
+assert_eq('亥卯未木局', $result_sanhe_month->sanhe_info['name'] ?? null, '三爻卯+五爻亥+月建未成亥卯未木局');
+assert_eq('月建', $result_sanhe_month->sanhe_info['trigger'] ?? null, '三合局由月建未引动');
+
+echo "\n";
+
 // ==========================================
 // 测试14：年柱以立春为界（2026 应为丙午）
 // ==========================================

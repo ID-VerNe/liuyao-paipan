@@ -103,6 +103,26 @@ describe('buildCopyMarkdown 复制门禁', () => {
     expect(build({ useFallback: true, interpretStatus: 'done', interpretMarkdown: '示例稿。' })).toBe('');
   });
 
+  it('变爻旬空归入变爻列，不混入空破列', () => {
+    const result = {
+      ...mockResult,
+      yaos: mockResult.yaos.map((yao, index) =>
+        index === 0 ? { ...yao, bianDizhi: '辰', bianWuxing: '土', bianLiuqin: '兄弟', bianKong: true } : yao,
+      ),
+    };
+    const markdown = buildCopyMarkdown(result, {
+      question: '变爻旬空归列',
+      coins: COINS,
+      interpretMarkdown: '',
+      interpretStatus: 'idle',
+    });
+    const row = markdown.split('\n').find((line) => line.includes('兄弟辰土'));
+    expect(row).toContain('兄弟辰土（变爻旬空）');
+    const cells = row!.split('|');
+    expect(cells[10]).toContain('变爻旬空');
+    expect(cells[11]).not.toContain('变爻旬空');
+  });
+
   it('盘面表头包含日建长生、变爻、空破', () => {
     const markdown = build();
     expect(markdown).toContain('| 日建长生 | 变爻 | 空破 | 伏神 |');

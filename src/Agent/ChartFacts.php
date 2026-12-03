@@ -2,6 +2,7 @@
 
 namespace LiuYao\Agent;
 
+use LiuYao\Application\Service\NajiaService;
 use LiuYao\Domain\Constants\WuxingConst;
 
 /**
@@ -25,6 +26,7 @@ class ChartFacts
     private const ZHI = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
     private const CHANGSHENG = ['长生', '沐浴', '冠带', '临官', '帝旺', '衰', '病', '死', '墓', '绝', '胎', '养'];
     private const CHANGSHENG_START = ['金' => '巳', '木' => '亥', '火' => '寅', '水' => '申', '土' => '申'];
+    private const TRIGRAM_NAMES = ['☰' => '乾', '☱' => '兑', '☲' => '离', '☳' => '震', '☴' => '巽', '☵' => '坎', '☶' => '艮', '☷' => '坤'];
 
     private array $chart;
     private string $question;
@@ -430,6 +432,46 @@ class ChartFacts
         ];
     }
 
+    /**
+     * 变爻字段：新盘直接读 ChartTool 序列化结果；pre-#34 旧盘缺字段时做一次兼容推算。
+     * fallback 只服务旧盘，正常新盘不会走这里。
+     */
+    private function bianFields(array $y, int $index, string $dizhi, string $wx): array
+    {
+        $bianZhi = (string)($y['bianDizhi'] ?? '');
+        if ($bianZhi !== '' && $bianZhi !== '未知地支') {
+            return [
+                'dizhi' => $bianZhi,
+                'wuxing' => $y['bianWuxing'] ?? self::DIZHI_WUXING[$bianZhi] ?? '',
+                'liuqin' => $y['bianLiuqin'] ?? $this->liuqinOf($y['bianWuxing'] ?? self::DIZHI_WUXING[$bianZhi] ?? ''),
+                'jin' => $y['bianJin'] ?? '',
+                'kong' => (bool)($y['bianKong'] ?? false),
+            ];
+        }
+
+        $upper = $this->chart['biangua']['upperSymbol'] ?? '';
+        $lower = $this->chart['biangua']['lowerSymbol'] ?? '';
+        $upper = self::TRIGRAM_NAMES[$upper] ?? $upper;
+        $lower = self::TRIGRAM_NAMES[$lower] ?? $lower;
+        $bianZhi = (new NajiaService())->assignDizhi($upper, $lower, $index);
+        if ($bianZhi === '' || $bianZhi === '未知地支') {
+            return [];
+        }
+
+        $bianWx = self::DIZHI_WUXING[$bianZhi] ?? '';
+        $bianJin = '';
+        if ((WuxingConst::PROGRESSION_MAP[$dizhi] ?? '') === $bianZhi) $bianJin = '化进神';
+        elseif ((WuxingConst::PROGRESSION_MAP[$bianZhi] ?? '') === $dizhi) $bianJin = '化退神';
+
+        return [
+            'dizhi' => $bianZhi,
+            'wuxing' => $bianWx,
+            'liuqin' => $this->liuqinOf($bianWx),
+            'jin' => $bianJin,
+            'kong' => in_array($bianZhi, $this->kong, true),
+        ];
+    }
+
     /** 动爻与变爻 */
     private function judgeDongbian(string $yongElement, array $assists): array
     {
@@ -475,12 +517,13 @@ class ChartFacts
             elseif ($rel === '受生') $text .= "，用神生此爻，力量外泄";
             elseif ($rel === '受克') $text .= "，用神克此爻，尚能制之";
 
-            $bianZhi = $y['bianDizhi'] ?? '';
-            if ($bianZhi !== '' && $bianZhi !== '未知地支') {
-                $bianWx = $y['bianWuxing'] ?? self::DIZHI_WUXING[$bianZhi] ?? '';
-                $bianLiuqin = $y['bianLiuqin'] ?? $this->liuqinOf($bianWx);
-                $bianJin = $y['bianJin'] ?? '';
-                $bianKong = (bool)($y['bianKong'] ?? false);
+            $bian = $this->bianFields($y, $i, $dizhi, $wx);
+            $bianZhi = $bian['dizhi'] ?? '';
+            if ($bianZhi !== '') {
+                $bianWx = $bian['wuxing'] ?? '';
+                $bianLiuqin = $bian['liuqin'] ?? '';
+                $bianJin = $bian['jin'] ?? '';
+                $bianKong = (bool)($bian['kong'] ?? false);
                 $backRel = $this->relation($bianWx, $wx);
                 $toYong = $this->relation($bianWx, $yongElement);
                 $bianXing = in_array($dizhi . $bianZhi, ['寅巳', '巳寅', '丑戌', '戌未', '未丑', '子卯', '卯子'], true) ? '相刑' : '';
