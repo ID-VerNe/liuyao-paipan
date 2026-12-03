@@ -103,6 +103,29 @@ ok('</html> 后有 HTML 注释 -> 仍不 ok（任何字节都算改动）', $r['
 $r = integrity_check_html('<div>no closing tag</div>');
 ok('没有 </html> -> 不 ok', $r['ok'] === false);
 
+// 线上实际形态：广告塞在 </body> 与 </html> 之间（而不是 </html> 之后）。
+$before = "<!doctype html><html><body>hi</body>\n<div><a href=\"http://host.coms.su/\">Host Provided By ShanHuYun Free Hosting</a></div>\n</html>";
+$r = integrity_check_html($before);
+ok('</body> 与 </html> 之间的注入 -> 不 ok', $r['ok'] === false);
+eq('已知特征优先归因为 marker', 'marker', $r['reason']);
+
+// 未命中已知特征、但 body 与 html 之间多了节点：仍必须报红。
+$unknown = "<!doctype html><html><body>hi</body>\n<div>some ad</div>\n</html>";
+$r = integrity_check_html($unknown);
+ok('未知节点在 body 与 html 之间 -> 不 ok', $r['ok'] === false);
+eq('归因为 between', 'between', $r['reason']);
+ok('错误信息点明位置', str_contains((string)$r['problem'], '之间有第三方内容'));
+
+// 特征在正文里但不在 </body> 之后（例如塞在 body 内部）也要命中。
+$inside = '<!doctype html><html><body><a href="http://host.coms.su/">Host Provided By ShanHuYun Free Hosting</a></body></html>';
+$r = integrity_check_html($inside);
+ok('正文内部命中注入特征 -> 不 ok', $r['ok'] === false);
+eq('归因为 marker', 'marker', $r['reason']);
+
+// 干净页面不能因为新加的 between / marker 检查变成假红。
+$r = integrity_check_html("<!doctype html><html><body>hi</body>\n</html>");
+ok('body 与 html 之间只有空白 -> 仍 ok', $r['ok'] === true);
+
 $r = integrity_check_html(strtoupper($html) . INJECT);
 ok('大写 </HTML> 也能定位', $r['ok'] === false);
 
@@ -270,6 +293,28 @@ PHP);
     eq('部分跳过时 skipped=1', 1, $res['skipped']);
     eq('部分跳过时 failed=0', 0, $res['failed']);
     ok('部分跳过时 clean=false（与 CLI 退出码一致）', $res['clean'] === false);
+
+    // HTML 注入在 </body> 与 </html> 之间，且内容带 /aes.js 但没有已知特征。
+    // 旧逻辑只对 reason=tail 快速 FAIL，这种 between 会继续走到挑战页判定、被降级成
+    // SKIP（退出码 2），等于新检测白做。必须报 FAIL。
+    file_put_contents($tmp . '/html-between-aes.php', <<<'PHP'
+<?php
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+if ($path === '/') {
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!doctype html><html><body>ok</body><div><script src="/aes.js"></script>ad</div></html>';
+    return;
+}
+header('Content-Type: application/json; charset=utf-8');
+echo '{"ok":true,"data":{"token":"v1.a.b"}}';
+PHP);
+    $e = startServer($tmp . '/html-between-aes.php', $tmp);
+    $procs[] = $e['proc'];
+    $res = integrity_run($e['base']);
+    eq('between + /aes.js 仍算失败', 1, $res['failed']);
+    eq('between + /aes.js 不被降级成 SKIP', 0, $res['skipped']);
+    ok('between + /aes.js 整体 NOT clean', $res['clean'] === false);
+    ok('报告点明 body 与 html 之间', str_contains(implode("\n", $res['lines']), '之间有第三方内容'));
 } finally {
     foreach ($procs as $p) {
         if (is_resource($p)) {

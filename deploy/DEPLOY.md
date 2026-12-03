@@ -137,7 +137,7 @@ POST /llm.php                     -> 带令牌 + 一次最小 messages 请求，
 php tools/response-integrity.php https://你的域名
 ```
 
-它只看**尾部**：`/api.php` 的首个完整 JSON 之后必须只有空白，`/` 的 `</html>` 之后必须一个字节都没有。退出码 `0` 干净 / `1` 发现注入 / `2` 没验到（含被主机 WAF 挑战页拦住）。
+它看三处：`/api.php` 的首个完整 JSON 之后必须只有空白；`/` 的 `</body>` 与 `</html>` 之间必须只有空白、正文不得出现 `host.coms.su` / `Host Provided By` / `ShanHuYun`、`</html>` 之后必须一个字节都没有。退出码 `0` 干净 / `1` 发现注入 / `2` 没验到（含被主机 WAF 挑战页拦住）。
 
 **`2` 不是干净**：这台主机常把请求挡到一张 200 返回的 JS 挑战页，脚本会标成 `[SKIP]`。看到一串 SKIP 的结论是"这次没验到"。
 
@@ -195,6 +195,8 @@ InfinityFree / iFastNet 一类免费主机可能在 `tools.php` 的合法 JSON �
 
 > 关于第二、三行：代码会让两个头互相校验，但**这条兜底只在至少覆盖了一个头时才成立**。一行 `proxy_set_header` 都不写时，两个头都是客户端透传的，客户端只发一个就会被采信，互校根本不触发。别把"有互校"当成"可以不配"。
 
+> **线上实测（2026-12-03）**：这台主机还会在 PHP 之前就把客户端自带的 `X-Forwarded-For` 写进 `REMOTE_ADDR`。结果 `ClientIp` 看到的是 `source=remote`、`remote_trusted=false`，`ip` 却是客户端自选的 `5.6.7.8`——代码侧的"`REMOTE_ADDR` 不可伪造"前提被宿主推翻。请求 `GET /tools.php?action=ip` 时带 `X-Forwarded-For: 5.6.7.8`，如果返回的 `ip` 跟着变成 `5.6.7.8`，就说明主机在采信客户端 XFF；此时按 IP 的限额、令牌 IP 绑定、session 预算全部可被轮换 XFF 绕过。根治只能在主机/前置代理层覆盖并剥离客户端 XFF（见下文验证步骤），代码改不了。
+
 代码侧只决定"信谁"，另一半在主机配置：
 
 | 层 | 配置 |
@@ -232,7 +234,14 @@ GET /tools.php?action=ip        （需要 X-Liuyao-Token）
 {"ok":true,"data":{"ip":"198.51.100.7","source":"real_ip","remote":"127.0.0.1","remote_trusted":true}}
 ```
 
-先看 `ip`，再看 `source`：
+先做一次**伪造头**测试（比"IP 像不像公网"可靠得多）：
+
+```text
+GET /tools.php?action=ip
+X-Forwarded-For: 5.6.7.8
+```
+
+返回的 `ip` 必须仍是真实出口，**不能**变成 `5.6.7.8`。跟着变就说明主机在采信客户端 XFF：立刻停用按 IP 的限额假设，并按上面的主机侧方案修。若 `ip` 不变，再看正常请求：
 
 - `ip` 是一个**不像内网/回环的公网地址** → **大概**通了（单跳代理下成立）。中间还有一跳代理时这条会误判，见上面第三条性质，用"两种出口对比"确认；
 - `ip` 是 `127.0.0.1` / `10.x` / `192.168.x` 且 `remote_trusted=true` → 代理没把真实 IP 传下来，所有按 IP 的限额正在全站共享一个桶；
@@ -246,7 +255,7 @@ GET /tools.php?action=ip        （需要 X-Liuyao-Token）
 - **刚上线时旧会话会全部失效**：令牌绑的是 IP，一旦 `ip` 从 `127.0.0.1` 变成真实客户端，所有已签发的 token 会以 `TOKEN_IP_MISMATCH` 被拒。重签即可（前端会自动换），但要知道这不是故障。
 - **`remote` 会原样回显代理地址**（通常是 `127.0.0.1`），这是有意为之，否则运维没法判断代理在哪一层。
 
-> 如果面板强制开了 `mod_remoteip`：配 `RemoteIPHeader X-Forwarded-For` + `RemoteIPInternalProxy 127.0.0.1`（语义与 `ClientIp` 一致，都是取最右侧不可信跳），**不要**用 `RemoteIPHeader X-Real-IP`——那等于直接采信一个可以被客户端写满的单值头。开了之后 `REMOTE_ADDR` 已经是真实客户端，`ClientIp` 会自然退回 `REMOTE_ADDR`，此时 `source=remote` 但 `ip` 是公网地址，属于正常；也**不要**再把代理地址塞进 `LIUYAO_TRUSTED_PROXIES`。
+> 如果面板强制开了 `mod_remoteip`：配 `RemoteIPHeader X-Forwarded-For` + `RemoteIPInternalProxy 127.0.0.1`（语义与 `ClientIp` 一致，都是取最右侧不可信跳），**不要**用 `RemoteIPHeader X-Real-IP`——那等于直接采信一个可以被客户端写满的单值头。开了之后 `REMOTE_ADDR` 已经是真实客户端，`ClientIp` 会自然退回 `REMOTE_ADDR`，此时 `source=remote` 但 `ip` 是公网地址，属于正常——**前提是伪造 XFF 不会改变这个 `ip`**。如果 `RemoteIPInternalProxy` 没把前置代理列全，`mod_remoteip` 会信客户端 XFF，结果就是上面的实测形态；用伪造头测试确认，别只看 `source=remote`。也**不要**再把代理地址塞进 `LIUYAO_TRUSTED_PROXIES`。
 
 这个端点仍要令牌 + 每分钟限流，不是开放探测口；它只回"服务端看到的你自己"。
 

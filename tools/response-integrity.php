@@ -28,6 +28,7 @@ declare(strict_types=1);
 const INTEGRITY_MARKERS = [
     'host.coms.su',
     'Host Provided By',
+    'ShanHuYun',
 ];
 
 /**
@@ -139,17 +140,42 @@ function integrity_check_html(string $body): array
     if ($pos === false) {
         return ['ok' => false, 'problem' => '正文里没有 </html>', 'tail' => integrity_preview($body), 'reason' => 'no_shape'];
     }
+
+    // 已知注入特征可能在正文任意位置（这台主机就把广告塞在 </body> 与 </html> 之间，
+    // 而不是 </html> 之后）。只查尾部会把它判成干净 —— 先全篇扫特征。
+    $marker = integrity_marker($body);
+    if ($marker !== null) {
+        return [
+            'ok' => false,
+            'reason' => 'marker',
+            'problem' => "正文里命中第三方注入特征（{$marker}）",
+            'tail' => integrity_preview(substr($body, max(0, strripos($body, $marker) - 80))),
+        ];
+    }
+
+    // </body> 与 </html> 之间只允许空白。合法页面不会在这里放节点；
+    // 宿主注入的广告、脚本、</noscript> 都会在这里现形。
+    $bodyPos = strripos($body, '</body>');
+    if ($bodyPos !== false && $bodyPos < $pos) {
+        $between = substr($body, $bodyPos + strlen('</body>'), $pos - $bodyPos - strlen('</body>'));
+        if (trim($between) !== '') {
+            return [
+                'ok' => false,
+                'reason' => 'between',
+                'problem' => '</body> 与 </html> 之间有第三方内容',
+                'tail' => integrity_preview($between),
+            ];
+        }
+    }
+
     $tail = substr($body, $pos + strlen('</html>'));
     if (trim($tail) === '') {
         return ['ok' => true, 'reason' => '', 'problem' => null, 'tail' => ''];
     }
-    $marker = integrity_marker($tail);
     return [
         'ok' => false,
         'reason' => 'tail',
-        'problem' => $marker === null
-            ? '</html> 之后还有多余字节'
-            : "</html> 之后被注入第三方内容（命中特征 {$marker}）",
+        'problem' => '</html> 之后还有多余字节',
         'tail' => integrity_preview($tail),
     ];
 }
@@ -255,10 +281,12 @@ function integrity_run(string $base, ?string $token = null): array
             ? integrity_check_json($r['body'])
             : integrity_check_html($r['body']);
 
-        // 第一条：找到了正常 JSON/HTML 但后面多了字节 → 注入证据，报 FAIL。
+        // 第一条：找到了正常 JSON/HTML、但尾部/正文特征/body 与 html 之间有注入证据
+        // → 报 FAIL。三种 reason 都算证据，不能只认 tail，否则 HTML 里的 marker/between
+        // 会继续走到下面的挑战页判定、被降级成 SKIP。
         // 这一条优先于挑战页判定——注入的内容可以长得像挑战页（线上实测就是
         // 宿主机把 WAF 自己的 JS 塞进 JSON 尾部），不能反过来让它隐身。
-        if (!$check['ok'] && ($check['reason'] ?? '') === 'tail') {
+        if (!$check['ok'] && in_array($check['reason'] ?? '', ['tail', 'marker', 'between'], true)) {
             $failed++;
             $lines[] = "  [FAIL] {$t['path']}  {$check['problem']}";
             if ($check['tail'] !== '') {
