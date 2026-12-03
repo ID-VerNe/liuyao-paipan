@@ -145,6 +145,10 @@ final class SqliteQuotaStore implements QuotaStore
                 return $next;
             } catch (\Throwable $e) {
                 $this->rollback($pdo, $inTx);
+                // 丢掉这条连接再重试：失败后它可能还握着写锁（ROLLBACK 自己也可能失败），
+                // 复用它只会把同一个错误重演一遍；显式置空还能避免进程退出时
+                // PDO 析构在"未结束的事务"上再抛一次（表现为莫名其妙的 exit=255）。
+                $this->pdo = null;
                 // 只有"锁竞争"值得重试：其它异常重试也不会变好，还会把 3s 的 busy_timeout 乘上去
                 if (self::isBusy($e) && $attempt < self::ATTEMPTS - 1) {
                     usleep(5000 * (2 ** $attempt)); // 5/10/20/40/80ms
@@ -237,7 +241,9 @@ final class SqliteQuotaStore implements QuotaStore
         try {
             $pdo->exec('ROLLBACK');
         } catch (\Throwable $ignored) {
-            // 回滚失败没有补救手段，事务本来就已经断了（连接关闭时 SQLite 会丢弃未提交写入）
+            // 回滚失败没有补救手段，事务本来就已经断了（连接关闭时 SQLite 会丢弃未提交写入）。
+            // 顺手把缓存连接丢掉：留着它下次还会在同一条坏事务上重试。
+            $this->pdo = null;
         }
     }
 
@@ -297,6 +303,9 @@ final class SqliteQuotaStore implements QuotaStore
             if (!$this->tableExists($pdo)) {
                 // 显式写成 DELETE：老库如果曾被切成 WAL，这里顺手换回默认模式，
                 // 免得同一个目录里既有 WAL 残留又有回滚日志，行为说不清。
+                // 试过 PERSIST / TRUNCATE——它们让 -journal 常驻，同进程里第二条连接
+                // （测试助手、运维脚本）再来写就报 "disk I/O error"（code 10），
+                // 比 DELETE 的偶发 READONLY 更糟，所以保持默认。
                 $pdo->query('PRAGMA journal_mode=DELETE')->closeCursor();
                 $pdo->exec(self::TABLE_SQL);
             }
