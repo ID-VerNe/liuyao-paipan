@@ -80,3 +80,18 @@ jobs:
 
       - name: Verify 64 hexagrams
         run: php tests/verify_64gua.php
+
+      - name: Verify classic cases
+        run: php tests/verify_classic_cases.php
+
+      - name: Regression #33
+        run: php tests/regression_chart_33.php
+
+      - name: Security core
+        run: php tests/security_core.php
+
+      - name: Security agent config
+        run: php tests/security_agent_config.php
+
+      - name: Security budget
+        run: php tests/security_budget.php
