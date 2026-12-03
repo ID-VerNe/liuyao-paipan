@@ -255,17 +255,17 @@ class Quota
         return $this->file('ip-' . hash('sha256', $ip));
     }
 
-    /** 预算操作专用锁：IP 与全局两个计数必须在同一临界区里判断+累加 */
     /**
-     * 预留预算用的全局互斥锁。
+     * 预算操作专用锁：IP 与全局两个计数必须在同一临界区里判断+累加。
      *
-     * 20 路并发实测：直接 fopen('c') + flock 会偶发失败（约 1/20，`fopen` 撞上别的进程
-     * 刚建/正在截断层、或 Windows 上 flock 争用返回 false），`reserveBudget` 随即
-     * fail-closed 回 STORAGE_UNAVAILABLE。生产上这表现为正常请求偶发 503，不能接受。
+     * 20 路并发实测：直接 fopen($path, 'c') + flock 会偶发失败（约 1/20，8/8 的
+     * 失败样本都是 fopen 返回 false；'c' 本身不截断文件，不是"撞上截断层"）。
+     * reserveBudget 随即 fail-closed 回 STORAGE_UNAVAILABLE，生产上表现为正常
+     * 请求偶发 503，不能接受。
      *
-     * 这里做有限重试：重试失败后**仍然返回 null**（保持 fail-closed，不把锁拿不到
-     * 当成"放行"），但正常并发下不再随机失败。重试总时长约 30ms，量级远小于一次
-     * 实际的 LLM 请求，不会明显拖慢用户。
+     * 这里做有限重试：4 次尝试之间最多等 3+6+9 = 18ms（不是 30ms）；重试耗尽后
+     * **仍然返回 null**，保持 fail-closed，不把"拿不到锁"当成放行。这点额外开销
+     * 相对一次 LLM 请求可以忽略。
      */
     private function acquireBudgetLock()
     {

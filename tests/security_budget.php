@@ -51,9 +51,15 @@ function runWorkers(string $worker, int $count, array $args): array
     $tally = [];
     foreach ($procs as [$proc, $pipes]) {
         $out = trim((string)stream_get_contents($pipes[1]));
+        $err = trim((string)stream_get_contents($pipes[2]));
         fclose($pipes[1]);
         fclose($pipes[2]);
-        proc_close($proc);
+        $exit = proc_close($proc);
+        // worker 成功/被拒都返回 0；非零退出码或 stderr 有内容都属于"结果不明确"，
+        // 必须单独现身，不能被算进 OK 或预算拒绝里。
+        if ($exit !== 0 || $err !== '') {
+            $out = 'ERR:WORKER_DIAG(exit=' . $exit . ',stderr=' . substr($err, 0, 160) . ')';
+        }
         $tally[$out] = ($tally[$out] ?? 0) + 1;
     }
     return $tally;
@@ -96,7 +102,7 @@ $gRejected = (int)($tally['ERR:BUDGET_EXHAUSTED'] ?? 0);
 ok($gOk + $gRejected === 8,
     '全局维度 8 个 worker 都有明确结果（实际分布：' . json_encode($tally, JSON_UNESCAPED_SLASHES) . '）');
 eq(2, $gOk, '全局预算 200、单次 100 → 只有 2 个成功');
-ok($gRejected >= 5, '其余被全局预算拒绝（错误码 BUDGET_EXHAUSTED）');
+eq(6, $gRejected, '其余 6 个被全局预算拒绝（错误码 BUDGET_EXHAUSTED）');
 
 // ---------------------------------------------------------------- 结算
 echo "[结算：失败全额退回]\n";
