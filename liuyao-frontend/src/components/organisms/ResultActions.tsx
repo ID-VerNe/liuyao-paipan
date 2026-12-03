@@ -21,7 +21,7 @@ export default function ResultActions({
   copied,
   shareState,
   loading,
-  copyHint = '完成解卦后可复制全部',
+  copyHint = '排盘完成后可复制排盘与问题',
   onCopy,
   onShare,
   onRecast,
@@ -39,7 +39,7 @@ export default function ResultActions({
             type="button"
             onClick={onCopy}
             disabled={loading}
-            title={loading ? BUSY_REASON : '包含排盘、问题与已完成的解卦稿'}
+            title={loading ? BUSY_REASON : '包含排盘与已锁定问题；解卦完成后会追加完整解卦稿'}
             aria-describedby={loading ? BUSY_REASON_ID : undefined}
             className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-6 py-3 text-sm font-semibold text-white shadow-action transition-colors hover:bg-primary-hover active:scale-[0.98] motion-reduce:transform-none disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
           >
