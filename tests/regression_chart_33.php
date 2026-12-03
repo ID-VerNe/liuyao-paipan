@@ -58,6 +58,14 @@ check($facts['yongshen']['mode'] === '伏藏', '用神妻财伏藏');
 check($facts['dongbian']['entries'][0]['chong_shi'] === true, '三爻丑土动冲世未土');
 $bian = $facts['dongbian']['entries'][0]['bian'] ?? [];
 check(($bian['dizhi'] ?? '') === '辰' && ($bian['liuqin'] ?? '') === '兄弟' && ($bian['jin'] ?? '') === '化进神' && ($bian['kong'] ?? null) === false, 'facts 变爻直接读取 ChartTool 字段');
+
+$legacy = $chart;
+foreach ($legacy['yaos'] as &$legacyYao) {
+    unset($legacyYao['bianDizhi'], $legacyYao['bianWuxing'], $legacyYao['bianLiuqin'], $legacyYao['bianJin'], $legacyYao['bianKong']);
+}
+unset($legacyYao);
+$legacyBian = (new ChartFacts($legacy, '中午吃什么', '饮食'))->build()['dongbian']['entries'][0]['bian'] ?? [];
+check(($legacyBian['dizhi'] ?? '') === '辰' && ($legacyBian['liuqin'] ?? '') === '兄弟' && ($legacyBian['jin'] ?? '') === '化进神', '旧盘缺 bian* 字段时兼容推算变爻');
 $fushenShen = array_values(array_filter($facts['fushen_all'], fn($f) => $f['dizhi'] === '申'))[0] ?? [];
 check(!empty($fushenShen['fushen_day_hai']), '伏神申金与日辰亥相害');
 check(str_contains(implode('；', $facts['lines']['定应期']), '即时择选'), '即时饮食问题不取远期应期');

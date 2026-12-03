@@ -77,6 +77,7 @@ function YaoCard({ yao }: { readonly yao: YaoDetail }) {
               <span className="text-text-muted">变爻 </span>
               <strong className="font-semibold text-primary">{bianText(yao)}</strong>
               {yao.bianJin && <span className="ml-1 text-text-secondary">{yao.bianJin}</span>}
+              {yao.bianKong && <span className="ml-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">变爻旬空</span>}
             </span>
           )}
           {specialTags(yao).map((tag) => (
@@ -84,7 +85,6 @@ function YaoCard({ yao }: { readonly yao: YaoDetail }) {
               {tag}
             </span>
           ))}
-          {yao.bianKong && <span className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">变爻旬空</span>}
         </div>
       )}
     </article>
@@ -148,24 +148,20 @@ export default function YaoTable({ yaos }: YaoTableProps) {
                       <span className="whitespace-nowrap">
                         <span className="font-semibold text-primary">{bianText(yao)}</span>
                         {yao.bianJin && <span className="ml-1 text-xs text-text-secondary">{yao.bianJin}</span>}
+                        {yao.bianKong && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[11px] font-medium text-amber-800">变爻旬空</span>}
                       </span>
                     ) : (
                       <span className="text-text-muted">--</span>
                     )}
                   </td>
                   <td className="px-1.5 py-3 lg:px-2 text-center">
-                    {specialTags(yao).length > 0 || yao.bianKong ? (
+                    {specialTags(yao).length > 0 ? (
                       <span className="flex flex-wrap items-center justify-center gap-1">
                         {specialTags(yao).map((tag) => (
                           <span key={tag} className="rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[11px] font-medium text-amber-800">
                             {tag}
                           </span>
                         ))}
-                        {yao.bianKong && (
-                          <span className="rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[11px] font-medium text-amber-800">
-                            变爻旬空
-                          </span>
-                        )}
                       </span>
                     ) : (
                       <span className="text-text-muted">--</span>

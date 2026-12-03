@@ -65,8 +65,8 @@ export function buildCopyMarkdown(result: DivinationResult, options: CopyMarkdow
   lines.push('|------|------|------|------|------|------|------|------|----------|------|------|------|');
   for (const yao of result.yaos) {
     const dong = yao.isMoving ? '动' : '静';
-    const special = [yao.kong ? '旬空' : '', yao.monthPo ? '月破' : '', yao.dayChong ? '日冲' : '', yao.bianKong ? '变爻旬空' : ''].filter(Boolean).join('、') || '--';
-    const bian = yao.bianDizhi ? `${yao.bianLiuqin ?? ''}${yao.bianDizhi}${yao.bianWuxing ?? ''}${yao.bianJin ? `（${yao.bianJin}）` : ''}` : '--';
+    const special = [yao.kong ? '旬空' : '', yao.monthPo ? '月破' : '', yao.dayChong ? '日冲' : ''].filter(Boolean).join('、') || '--';
+    const bian = yao.bianDizhi ? `${yao.bianLiuqin ?? ''}${yao.bianDizhi}${yao.bianWuxing ?? ''}${yao.bianJin ? `（${yao.bianJin}）` : ''}${yao.bianKong ? '（变爻旬空）' : ''}` : '--';
     lines.push(`| ${yao.position} | ${yao.shiYing} | ${dong} | ${yao.symbol} | ${yao.animal} | ${yao.dizhi} | ${yao.wuxing} | ${yao.liuqin} | ${yao.shiErGong} | ${bian} | ${special} | ${yao.fushen} |`);
   }
   lines.push('');
