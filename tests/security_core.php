@@ -773,6 +773,102 @@ ok(($ipGuard->authenticate($sameIp)['ok'] ?? false) === true, '同一真实 IP �
 $otherIp = $sameIp;
 $otherIp['HTTP_X_REAL_IP'] = '198.51.100.8';
 eq('TOKEN_IP_MISMATCH', $ipGuard->authenticate($otherIp)['error'] ?? '', '换真实 IP 重放被拒（绑定的是真实 IP 而非代理地址）');
+
+// ---------------------------------------------------------------- 并发槽位（#41）
+echo "[Concurrency]\n";
+$slotQuota = new Quota($secRoot . '/concurrency');
+
+$a1 = $slotQuota->acquireSlot('t', 2, 300);
+ok(($a1['ok'] ?? false) === true, '空池第 1 个槽位能抢到');
+eq(1, (int)($a1['holders'] ?? -1), '抢到后占用数为 1');
+ok((string)($a1['slot'] ?? '') !== '', '抢到时会返回一个非空 slot id');
+
+$a2 = $slotQuota->acquireSlot('t', 2, 300);
+$a3 = $slotQuota->acquireSlot('t', 2, 300);
+ok(($a2['ok'] ?? false) === true, '上限内的第 2 个槽位能抢到');
+ok(($a3['ok'] ?? true) === false, '超过上限的第 3 个必须被拒');
+eq('CONCURRENCY_LIMITED', (string)($a3['error'] ?? ''), '拒绝时错误码是 CONCURRENCY_LIMITED');
+eq(2, $slotQuota->slotHolders('t', 300), '被拒时不会把占用数弄成 3');
+
+// 释放必须能精确释放自己那一个
+$slotQuota->releaseSlot('t', (string)$a1['slot']);
+eq(1, $slotQuota->slotHolders('t', 300), '释放一个后占用数回到 1');
+$a4 = $slotQuota->acquireSlot('t', 2, 300);
+ok(($a4['ok'] ?? false) === true, '释放后能重新抢到');
+
+// 幂等：同一个 slot 释放两次不能把别人的也删掉
+$slotQuota->releaseSlot('t', (string)$a1['slot']);
+eq(2, $slotQuota->slotHolders('t', 300), '重复释放同一个 slot 不会误删其它占位');
+$slotQuota->releaseSlot('t', 'not-exists');
+eq(2, $slotQuota->slotHolders('t', 300), '释放不存在的 slot 是无操作');
+
+// 进程被硬切时的兜底：过期占位必须被回收，否则崩溃几次这个维度就永久少槽
+$slotQuota->releaseSlot('t', (string)$a2['slot']);
+$slotQuota->releaseSlot('t', (string)$a4['slot']);
+// ttl 参数传 30（下限），文件里写入的时间是"现在"，所以这里换一个 ttl 判断视角来验证：
+// 直接构造一个 at 很早的占位，模拟崩溃留下的槽。
+$staleFile = $secRoot . '/concurrency/slots-t.json';
+$stale = json_decode((string)file_get_contents($staleFile), true);
+$stale['holders'][] = ['id' => 'dead-process', 'at' => time() - 100000];
+file_put_contents($staleFile, json_encode($stale));
+eq(0, $slotQuota->slotHolders('t', 300), '过期占位不计入占用数');
+$reclaim = $slotQuota->acquireSlot('t', 2, 300);
+ok(($reclaim['ok'] ?? false) === true, '过期占位会被下一次 acquire 顺手回收');
+eq(1, $slotQuota->slotHolders('t', 300), '回收后池子里只剩刚抢到的这个');
+$raw = json_decode((string)file_get_contents($staleFile), true);
+$ids = array_column((array)($raw['holders'] ?? []), 'id');
+ok(!in_array('dead-process', $ids, true), '过期占位已从文件里删除（不是仅不计入）');
+$slotQuota->releaseSlot('t', (string)$reclaim['slot']);
+eq(0, $slotQuota->slotHolders('t', 300), '释放后池子空了');
+
+// limit <= 0 = 不限，且不写文件
+$offQuota = new Quota($secRoot . '/concurrency-off');
+$off = $offQuota->acquireSlot('t', 0, 300);
+ok(($off['ok'] ?? false) === true, 'limit=0 表示不限，永远抢得到');
+eq('', (string)($off['slot'] ?? 'x'), '限制关闭时不产生占位 id（没有要释放的东西）');
+ok(!is_file($secRoot . '/concurrency-off/slots-t.json'), '限制关闭时不写槽位文件');
+
+// 不同名字的池互不影响（每 IP 与全局是两档独立的池）
+$sharedQuota = new Quota($secRoot . '/concurrency-ns');
+$p1 = $sharedQuota->acquireSlot('llm-ip', 1, 300);
+$p2 = $sharedQuota->acquireSlot('llm-global', 1, 300);
+ok(($p1['ok'] ?? false) === true && ($p2['ok'] ?? false) === true, 'llm-ip 与 llm-global 是两个独立的池');
+ok(($sharedQuota->acquireSlot('llm-ip', 1, 300)['ok'] ?? true) === false, 'llm-ip 占满不影响另一个池，但自己会拒');
+$sharedQuota->releaseSlot('llm-ip', (string)$p1['slot']);
+$sharedQuota->releaseSlot('llm-global', (string)$p2['slot']);
+
+// 并发下不超发：多进程同时抢 limit=1 的池，只能有一个成功
+$concDir = $secRoot . '/concurrency-race';
+$raceProcs = [];
+$raceOk = 0;
+$raceLimited = 0;
+for ($i = 0; $i < 6; $i++) {
+    $code = 'require ' . var_export(__DIR__ . '/../autoloader.php', true) . ';'
+        . '$q = new LiuYao\\Security\\Quota(' . var_export($concDir, true) . ');'
+        . '$r = $q->acquireSlot("race", 1, 60);'
+        . 'echo ($r["ok"] ?? false) ? "OK" : "NO";';
+    $script = tempnam(sys_get_temp_dir(), 'liuyao-race-') . '.php';
+    file_put_contents($script, '<?php ' . $code);
+    $proc = proc_open([PHP_BINARY, $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (is_resource($proc)) {
+        $raceProcs[] = [$proc, $pipes, $script];
+    }
+}
+foreach ($raceProcs as [$proc, $pipes, $script]) {
+    $out = trim((string)stream_get_contents($pipes[1]));
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($proc);
+    @unlink($script);
+    if ($out === 'OK') {
+        $raceOk++;
+    } elseif ($out === 'NO') {
+        $raceLimited++;
+    }
+}
+eq(1, $raceOk, '6 个进程同时抢 limit=1 的池，只有一个成功');
+eq(5, $raceLimited, '其余 5 个拿到 CONCURRENCY_LIMITED');
+
 echo "========================================\n";
 echo "  通过: {$pass}\n";
 echo "  失败: {$fail}\n";
