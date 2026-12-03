@@ -72,8 +72,35 @@ return [
     'max_tokens' => 0, // 0 = 用服务端默认上限（4096，硬顶 8192），不是"不限制"
     'temperature' => 0.3, // 可选
     // 'ca_bundle' => '/home/USER/certs/cacert.pem', // 可选，缺省用 certs/cacert.pem
+
+    // 访问口令（可选）：配了才启用，不配 = 不拦。
+    // 哈希用 `php tools/hash-password.php '<口令>' <标签>` 生成，别手写明文。
+    // 'access_passwords' => [
+    //     'me' => '$2y$12$...',
+    // ],
 ];
 ```
+
+### 3.1 启用访问口令（可选）
+
+不配 `access_passwords` 时站点行为完全不变；配了以后：**排盘随便用，解卦要口令**。
+
+```bash
+# 1) 生成哈希（至少 12 位；标签是给人看的，用来单独吊销）
+php tools/hash-password.php '你的长口令' me
+
+# 2) 把输出那一行放进配置文件的 access_passwords，再按第 2 节重新上传配置
+# 3) 验证：health 的 gate 应为 true
+curl -s 'https://你的域名/llm.php?action=health'
+# {"ok":true,"data":{"hasKey":true,"gate":true,"unlocked":false}}
+```
+
+要点：
+
+- 换口令 = 换哈希；**删掉某个标签就立刻吊销**用它签出的所有票据（票据里带标签，服务端会核对标签是否还在配置里）。
+- 票据默认 30 天（`LIUYAO_UNLOCK_TTL` 秒数可调），只存在浏览器 `localStorage`，只走 `X-Liuyao-Unlock` 请求头。
+- 同一 IP 连续 5 次错口令锁 1 小时。因为线上 `X-Forwarded-For` 可伪造（见 SECURITY-CHECKLIST 第 10 条），**锁定挡不住换 IP 的爆破**，口令长度才是关键。
+- 忘记口令/想全站下线解卦：把 `access_passwords` 整段删掉（门关）或换哈希（旧票据全废）。
 
 ## 4. 目录保护
 

@@ -5,7 +5,9 @@ import { useAgent } from '../../hooks/useAgent';
 import { copyText } from '../../lib/clipboard';
 import Markdown from '../atoms/Markdown';
 import { extractHeadings } from '../../lib/markdown';
+import { gateRequired, hasUnlock } from '../../lib/unlock';
 import Icon from '../atoms/Icon';
+import UnlockDialog from './UnlockDialog';
 
 const AUDIT_LABELS: Record<string, string> = {
   sections: '结构',
@@ -108,8 +110,14 @@ export default function InterpretPanel({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [showTrace, setShowTrace] = useState(false);
+  const [unlockOpen, setUnlockOpen] = useState(false);
   const [answer, setAnswer] = useState('');
-  const { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, start, continueRun, stop } = useAgent();
+  const { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, unlockRequired, dismissUnlockRequired, start, continueRun, stop } = useAgent();
+
+  // 票据被吊销 / 过期时会走到这里：服务端明确说 LOCKED，就重新要口令，别把它当普通失败
+  useEffect(() => {
+    if (unlockRequired) setUnlockOpen(true);
+  }, [unlockRequired]);
 
   useEffect(() => {
     setAnswer('');
@@ -137,6 +145,12 @@ export default function InterpretPanel({
     : '正在准备工具…';
   const headings = hasResult ? extractHeadings(markdown).filter((heading) => heading.level === 2) : [];
 
+  const beginRun = useCallback(() => {
+    const q = question.trim();
+    if (!q) return;
+    void start({ chart, question: q, category: 'auto', gender });
+  }, [question, chart, gender, start]);
+
   const handleStart = useCallback(() => {
     setShowTrace(false);
     if (busy && !running) return;
@@ -147,8 +161,16 @@ export default function InterpretPanel({
     }
     const q = question.trim();
     if (!q) return;
-    void start({ chart, question: q, category: 'auto', gender });
-  }, [busy, status, running, stop, question, chart, gender, start]);
+    void (async () => {
+      // 先问服务端要不要口令，再决定弹框还是直接开跑：
+      // 没配口令的部署不该被这个门拦住
+      if (!hasUnlock() && await gateRequired()) {
+        setUnlockOpen(true);
+        return;
+      }
+      beginRun();
+    })();
+  }, [busy, status, running, stop, question, beginRun]);
 
   const handleCopy = useCallback(() => {
     if (!markdown || busy) return;
@@ -474,6 +496,17 @@ export default function InterpretPanel({
         </p>
       </div>
     </section>
+    <UnlockDialog
+      open={unlockOpen}
+      onClose={() => {
+        setUnlockOpen(false);
+        dismissUnlockRequired();
+      }}
+      onUnlocked={() => {
+        setUnlockOpen(false);
+        beginRun();
+      }}
+    />
     </>
   );
 }

@@ -8,6 +8,7 @@
  *   Body: { "coins": [6,7,8,9,7,8] } 或 { "coins": "random" }
  *
  * GET /api.php?action=session — 签发 / 续签会话令牌（供 /llm.php、/tools.php 认证）
+ * POST /api.php?action=unlock — 校验访问口令，签发解锁票据（供 /llm.php 打开解卦）
  *
  * 这是全站唯一免令牌的写入口，所以限额也放在这里（限额定义见 src/Security/Quota.php）：
  *   - 每 IP 每分钟请求数 LIUYAO_MAX_API_REQ_PER_MIN_IP（默认 120）
@@ -23,6 +24,7 @@ require_once __DIR__ . '/autoloader.php';
 
 use LiuYao\Agent\ChartTool;
 use LiuYao\Agent\PublicToolException;
+use LiuYao\Security\AccessGate;
 use LiuYao\Security\ClientIp;
 use LiuYao\Security\Quota;
 use LiuYao\Security\RequestGuard;
@@ -50,6 +52,46 @@ function api_error(int $status, string $error, string $message = ''): void
     api_reply($status, $payload);
 }
 
+/**
+ * 按契约读 POST body：先是体积，再是类型，最后才是内容。
+ *
+ * 抽出来是因为 `action=unlock` 与排盘用的是同一套输入契约——两处各写一遍迟早会分叉
+ * （一边允许空 body、一边又要求 400 之类）。
+ *
+ * @return array<string, mixed>
+ */
+function api_read_json_body(int $maxBytes): array
+{
+    $declared = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if ($declared > $maxBytes) {
+        api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
+    }
+    $type = strtolower(trim((string)(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''))[0])));
+    if ($type !== 'application/json') {
+        api_error(415, 'UNSUPPORTED_MEDIA_TYPE', '只接受 application/json');
+    }
+    // 按上限读：chunked（有 Transfer-Encoding、无 Content-Length）时
+    // 也只有这一次读上限兜着；两者都没有的畸形请求 PHP 视为空 body。
+    $raw = (string)file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+    if (strlen($raw) > $maxBytes) {
+        api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
+    }
+    // 只有真正空的 body 才按"未提供"处理（等价于 {}）；
+    // 纯空白 / NUL / 畸形 JSON / 数组 / 标量 / null 一律 400。
+    // 以前用 `json_decode(...) ?: []` 会把解析失败吞成空数组，静默随机起卦。
+    if ($raw === '') {
+        return [];
+    }
+    $trimmed = ltrim($raw);
+    $decoded = json_decode($raw, true);
+    if ($trimmed === '' || $trimmed[0] !== '{'
+        || json_last_error() !== JSON_ERROR_NONE
+        || !is_array($decoded)) {
+        api_error(400, 'BAD_JSON', '请求体必须是 JSON 对象');
+    }
+    return $decoded;
+}
+
 $method = (string)($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
 if ($method === 'OPTIONS') {
@@ -57,12 +99,13 @@ if ($method === 'OPTIONS') {
     exit;
 }
 
-// 只声明 GET（随机/签发）、POST（指定爻值）、OPTIONS（预检）。
+// 只声明 GET（随机/签发）、POST（指定爻值 / 解锁）、OPTIONS（预检）。
 // 其余方法以前会落到 GET 分支返回随机盘，调用方看不出自己用错了方法。
-// session 这个 URL 只接受 GET，Allow 不要写成整站的 GET, POST, OPTIONS。
+// session 这个 URL 只接受 GET，unlock 只接受 POST，Allow 不要写成整站的 GET, POST, OPTIONS。
 $isSessionAction = (($_GET['action'] ?? '') === 'session');
+$isUnlockAction = (($_GET['action'] ?? '') === 'unlock');
 if (!in_array($method, ['GET', 'POST'], true)) {
-    header('Allow: ' . ($isSessionAction ? 'GET' : 'GET, POST, OPTIONS'));
+    header('Allow: ' . ($isSessionAction ? 'GET' : ($isUnlockAction ? 'POST' : 'GET, POST, OPTIONS')));
     api_error(405, 'METHOD_NOT_ALLOWED');
 }
 
@@ -108,39 +151,44 @@ try {
         ]);
     }
 
+    // 访问口令（#71）：验过就签一张票据，客户端自己存在 localStorage 里，
+    // 之后每次 /llm.php 带 X-Liuyao-Unlock。口令不对只影响解卦，排盘照旧。
+    if ($isUnlockAction) {
+        if ($method !== 'POST') {
+            header('Allow: POST');
+            api_error(405, 'METHOD_NOT_ALLOWED');
+        }
+        $input = api_read_json_body($maxBytes);
+        $password = $input['password'] ?? '';
+        if (!is_string($password) || $password === '' || strlen($password) > 256) {
+            api_error(400, 'BAD_PASSWORD_FORMAT', 'password 必须是 1~256 字节的字符串');
+        }
+        header('Cache-Control: no-store');
+        $attempt = (new AccessGate())->attempt($password, $ip);
+        if (!$attempt['ok']) {
+            $error = (string)($attempt['error'] ?? 'BAD_PASSWORD');
+            if ($error === 'LOCKED') {
+                header('Retry-After: ' . max(1, (int)($attempt['retry_after'] ?? 60)));
+                api_error(429, 'LOCKED', '口令错误次数过多，请稍后再试');
+            }
+            if ($error === 'NOT_CONFIGURED') {
+                api_error(503, 'NOT_CONFIGURED', '本站未启用访问口令');
+            }
+            api_error((int)($attempt['status'] ?? 403), $error, '口令不正确');
+        }
+        api_reply(200, [
+            'ok' => true,
+            'data' => [
+                'ticket' => $attempt['ticket'],
+                'expires_at' => $attempt['expires_at'],
+                'ttl' => $attempt['ttl'],
+            ],
+        ]);
+    }
+
     $input = [];
     if ($method === 'POST') {
-        // 2) 体积：先看 Content-Length，避免把超大 body 读进内存
-        $declared = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
-        if ($declared > $maxBytes) {
-            api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
-        }
-        // 3) 类型：这个接口只吃 JSON，别为表单 / 纯文本白解析一遍
-        $type = strtolower(trim((string)(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''))[0])));
-        if ($type !== 'application/json') {
-            api_error(415, 'UNSUPPORTED_MEDIA_TYPE', '只接受 application/json');
-        }
-        // 4) 按上限读：chunked（有 Transfer-Encoding、无 Content-Length）时
-        //    也只有这一次读上限兜着；两者都没有的畸形请求 PHP 视为空 body。
-        $raw = (string)file_get_contents('php://input', false, null, 0, $maxBytes + 1);
-        if (strlen($raw) > $maxBytes) {
-            api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
-        }
-        // 只有真正空的 body 才按“未提供 coins”处理（等价于 {}）；
-        // 纯空白 / NUL / 畸形 JSON / 数组 / 标量 / null 一律 400。
-        // 以前用 `json_decode(...) ?: []` 会把解析失败吞成空数组，静默随机起卦。
-        if ($raw === '') {
-            $input = [];
-        } else {
-            $trimmed = ltrim($raw);
-            $decoded = json_decode($raw, true);
-            if ($trimmed === '' || $trimmed[0] !== '{'
-                || json_last_error() !== JSON_ERROR_NONE
-                || !is_array($decoded)) {
-                api_error(400, 'BAD_JSON', '请求体必须是 JSON 对象');
-            }
-            $input = $decoded;
-        }
+        $input = api_read_json_body($maxBytes);
     }
 
     // coins 省略 / "random" / 空数组 => 随机起卦；给了但格式不对 => 输入校验失败（400），

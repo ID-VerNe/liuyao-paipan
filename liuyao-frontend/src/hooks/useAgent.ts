@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentCase, AgentPhase, AgentTraceItem, AuditResult, EvidenceSnippet, InterpretStatus, PlanMeta } from '../types/agent';
 import type { AgentRunRequest, AgentRunState } from '../agent/loop';
 import { addUserAnswer, runAgent } from '../agent/loop';
+import { UnlockRequiredError } from '../lib/unlock';
 
 export interface UseAgentReturn {
   readonly meta: PlanMeta | null;
@@ -14,6 +15,10 @@ export interface UseAgentReturn {
   readonly audit: AuditResult | null;
   readonly pendingQuestion: string | null;
   readonly error: string | null;
+  /** 解卦被访问口令挡住：上层据此弹口令框，而不是把文案当普通错误展示 */
+  readonly unlockRequired: boolean;
+  /** 用户关掉口令框时调用，否则下一次请求不会再触发 false→true 的跃迁 */
+  readonly dismissUnlockRequired: () => void;
   readonly start: (req: AgentRunRequest) => Promise<void>;
   readonly continueRun: (answer: string, category?: string) => Promise<void>;
   readonly stop: () => void;
@@ -43,6 +48,7 @@ export function useAgent(): UseAgentReturn {
   const [audit, setAudit] = useState<AuditResult | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unlockRequired, setUnlockRequired] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const resumeRef = useRef<AgentRunState | null>(null);
   const elapsedTimerRef = useRef<number | null>(null);
@@ -75,7 +81,12 @@ export function useAgent(): UseAgentReturn {
     setAudit(null);
     setPendingQuestion(null);
     setError(null);
+    setUnlockRequired(false);
   }, [stopElapsed]);
+
+  const dismissUnlockRequired = useCallback(() => {
+    setUnlockRequired(false);
+  }, []);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -100,6 +111,7 @@ export function useAgent(): UseAgentReturn {
       setAudit(null);
       setPendingQuestion(null);
       setError(null);
+      setUnlockRequired(false);
       setPhase('thinking');
       setElapsedSeconds(0);
     } else {
@@ -196,6 +208,13 @@ export function useAgent(): UseAgentReturn {
       resumeRef.current = null;
       stopElapsed();
       setPhase('');
+      // 没解锁不是"失败"：状态回到 idle，交给上层弹口令框，输入后可以原样重开
+      if (err instanceof UnlockRequiredError) {
+        setUnlockRequired(true);
+        setError(null);
+        setStatus('idle');
+        return;
+      }
       setError(err instanceof Error ? err.message : '解卦失败');
       setStatus('error');
     }
@@ -214,5 +233,5 @@ export function useAgent(): UseAgentReturn {
     await execute(state.req, state);
   }, [execute]);
 
-  return { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, start, continueRun, stop, reset };
+  return { meta, trace, snippets, markdown, status, phase, elapsedSeconds, audit, pendingQuestion, error, unlockRequired, dismissUnlockRequired, start, continueRun, stop, reset };
 }
