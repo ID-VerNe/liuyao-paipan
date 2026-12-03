@@ -255,19 +255,35 @@ class Quota
         return $this->file('ip-' . hash('sha256', $ip));
     }
 
-    /** 预算操作专用锁：IP 与全局两个计数必须在同一临界区里判断+累加 */
+    /**
+     * 预算操作专用锁：IP 与全局两个计数必须在同一临界区里判断+累加。
+     *
+     * 20 路并发实测：直接 fopen($path, 'c') + flock 会偶发失败（约 1/20，8/8 的
+     * 失败样本都是 fopen 返回 false；'c' 本身不截断文件，不是"撞上截断层"）。
+     * reserveBudget 随即 fail-closed 回 STORAGE_UNAVAILABLE，生产上表现为正常
+     * 请求偶发 503，不能接受。
+     *
+     * 这里做有限重试：4 次尝试之间最多等 3+6+9 = 18ms（不是 30ms）；重试耗尽后
+     * **仍然返回 null**，保持 fail-closed，不把"拿不到锁"当成放行。这点额外开销
+     * 相对一次 LLM 请求可以忽略。
+     */
     private function acquireBudgetLock()
     {
         Storage::ensureDir($this->dir);
-        $lock = @fopen($this->dir . DIRECTORY_SEPARATOR . 'budget.lock', 'c');
-        if (!$lock) {
-            return null;
+        $path = $this->dir . DIRECTORY_SEPARATOR . 'budget.lock';
+        for ($attempt = 0; $attempt < 4; $attempt++) {
+            $lock = @fopen($path, 'c');
+            if ($lock) {
+                if (flock($lock, LOCK_EX)) {
+                    return $lock;
+                }
+                fclose($lock);
+            }
+            if ($attempt < 3) {
+                usleep(3000 * ($attempt + 1));
+            }
         }
-        if (!flock($lock, LOCK_EX)) {
-            fclose($lock);
-            return null;
-        }
-        return $lock;
+        return null;
     }
 
     /** 计数增减（delta 可为负），跨日先归零，结果不低于 0 */

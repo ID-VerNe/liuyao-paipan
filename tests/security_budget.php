@@ -51,9 +51,15 @@ function runWorkers(string $worker, int $count, array $args): array
     $tally = [];
     foreach ($procs as [$proc, $pipes]) {
         $out = trim((string)stream_get_contents($pipes[1]));
+        $err = trim((string)stream_get_contents($pipes[2]));
         fclose($pipes[1]);
         fclose($pipes[2]);
-        proc_close($proc);
+        $exit = proc_close($proc);
+        // worker 成功/被拒都返回 0；非零退出码或 stderr 有内容都属于"结果不明确"，
+        // 必须单独现身，不能被算进 OK 或预算拒绝里。
+        if ($exit !== 0 || $err !== '') {
+            $out = 'ERR:WORKER_DIAG(exit=' . $exit . ',stderr=' . substr($err, 0, 160) . ')';
+        }
         $tally[$out] = ($tally[$out] ?? 0) + 1;
     }
     return $tally;
@@ -70,8 +76,15 @@ $tally = runWorkers(
     $raceCount,
     [$raceDir, '10.0.0.1', (string)$raceLimit, '0', (string)$estimate]
 );
-eq(10, (int)($tally['OK'] ?? 0), '正好 10 个预留成功（不多不少）');
-eq(10, (int)($tally['ERR:IP_BUDGET_EXCEEDED'] ?? 0), '其余 10 个被预算拒绝');
+$okCount = (int)($tally['OK'] ?? 0);
+$rejected = (int)($tally['ERR:IP_BUDGET_EXCEEDED'] ?? 0);
+// 守恒式断言：20 个 worker 每个都必须有明确结果。原来只断言"被拒 10 个"，
+// 于是某个 worker 拿到 STORAGE_UNAVAILABLE（锁竞争失败）时，成功数仍是 10、
+// 只有被拒数变成 9 —— 失败信息里看不到那个消失的 worker 到底怎么了。
+ok($okCount + $rejected === $raceCount,
+    '20 个 worker 都有明确结果（实际分布：' . json_encode($tally, JSON_UNESCAPED_SLASHES) . '）');
+eq(10, $okCount, '正好 10 个预留成功（不多不少）');
+eq(10, $rejected, '其余 10 个被预算拒绝');
 $raceQuota = new Quota($raceDir, ['tokens_ip_day' => $raceLimit, 'tokens_global_day' => 0]);
 eq($raceLimit, $raceQuota->tokensTodayIp('10.0.0.1'), '计数正好等于 N × 预留额（没有超发）');
 
@@ -84,8 +97,12 @@ $tally = runWorkers(
     [$globalDir, '10.0.0.' . random_int(2, 99), '0', '200', '100']
 );
 // 8 个进程 IP 相同，但 IP 维度不限，所以只看全局 200 / 100 = 2
-eq(2, (int)($tally['OK'] ?? 0), '全局预算 200、单次 100 → 只有 2 个成功');
-ok(((int)($tally['ERR:BUDGET_EXHAUSTED'] ?? 0)) >= 5, '其余被全局预算拒绝（错误码 BUDGET_EXHAUSTED）');
+$gOk = (int)($tally['OK'] ?? 0);
+$gRejected = (int)($tally['ERR:BUDGET_EXHAUSTED'] ?? 0);
+ok($gOk + $gRejected === 8,
+    '全局维度 8 个 worker 都有明确结果（实际分布：' . json_encode($tally, JSON_UNESCAPED_SLASHES) . '）');
+eq(2, $gOk, '全局预算 200、单次 100 → 只有 2 个成功');
+eq(6, $gRejected, '其余 6 个被全局预算拒绝（错误码 BUDGET_EXHAUSTED）');
 
 // ---------------------------------------------------------------- 结算
 echo "[结算：失败全额退回]\n";
