@@ -231,7 +231,7 @@ export default function HomePage({ result: propResult }: HomePageProps) {
         className="mx-auto max-w-[960px] space-y-6 px-4 py-8 outline-none sm:space-y-8 sm:py-12"
       >
         <div className="space-y-4 text-center">
-          <h1 className="font-headline text-4xl font-black tracking-[0.08em] text-primary sm:text-5xl">
+          <h1 className="font-headline text-4xl font-bold tracking-[0.08em] text-primary sm:text-5xl">
             六爻排盘
           </h1>
           <p className="font-label text-xs tracking-normal text-text-secondary">
@@ -370,11 +370,9 @@ export default function HomePage({ result: propResult }: HomePageProps) {
             <YaoTable yaos={effectiveResult.yaos} />
 
             {features.length > 0 && (
-              <div className="flex flex-wrap justify-center gap-3">
+              <div className="mx-auto grid w-full max-w-[720px] grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
                 {features.map((f) => (
-                  <div key={f.title} className="w-[calc(50%-0.375rem)] min-w-0 sm:w-[220px]">
-                    <FeatureCard title={f.title} value={f.value} />
-                  </div>
+                  <FeatureCard key={f.title} title={f.title} value={f.value} />
                 ))}
               </div>
             )}
