@@ -35,8 +35,18 @@ describe('ResultActions 复制门禁与禁用态', () => {
     expect(screen.getByRole('button', { name: /重新排盘/ })).toBeDisabled();
   });
 
-  it('canCopy=true 且非 loading：复制按钮可用', () => {
+  it('canCopy=false 且 copyHint：显示示例盘不可复制提示', () => {
+    renderActions({ canCopy: false, copyHint: '示例盘不参与复制' });
+    expect(screen.getByText('示例盘不参与复制')).toBeInTheDocument();
+  });
+
+  it('canCopy=true 且非 loading：排盘后无需解卦即可复制', () => {
     renderActions({ canCopy: true, loading: false });
-    expect(screen.getByRole('button', { name: /复制全部/ })).toBeEnabled();
+    const button = screen.getByRole('button', { name: /复制全部/ });
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute(
+      'title',
+      '包含排盘与已锁定问题；解卦完成后会追加完整解卦稿',
+    );
   });
 });

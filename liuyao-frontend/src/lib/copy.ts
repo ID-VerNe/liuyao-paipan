@@ -21,10 +21,19 @@ export interface CopyMarkdownOptions {
 }
 
 /**
+ * 复制入口门禁：排盘成功且非示例盘即可复制，不依赖解卦状态。
+ * busy（重新排盘 loading）由 ResultActions 的 disabled 统一处理。
+ */
+export function canCopyChart(result: DivinationResult | null | undefined, useFallback = false): boolean {
+  return !useFallback && Boolean(result);
+}
+
+/**
  * 拼接「复制全部」的 Markdown 文本。
  *
  * 复制门禁：
- * - 仅当 `interpretStatus === 'done'` 且解卦稿非空时才追加「# 问题 / # 解卦」，
+ * - 排盘成功后即可复制：始终包含排盘主体与「# 问题」；
+ * - 仅当 `interpretStatus === 'done'` 且解卦稿非空时才追加「# 解卦」，
  *   idle / running / aborted / paused / error 的半成品不得进入复制；
  * - 起卦记录仅在 6 枚 coin 齐全时输出；
  * - 示例盘（useFallback）直接返回空串。
@@ -75,12 +84,14 @@ export function buildCopyMarkdown(result: DivinationResult, options: CopyMarkdow
     lines.push(`**三合局**: ${result.sanhe}`);
   }
 
+  // 排盘完成即可复制：问题始终跟随排盘，不依赖解卦状态。
+  lines.push('');
+  lines.push('# 问题');
+  lines.push('');
+  lines.push(question.trim() || '（未填写）');
+
   // Only append a completed reading; partial drafts stay out of the copy.
   if (interpretStatus === 'done' && interpretMarkdown.trim()) {
-    lines.push('');
-    lines.push('# 问题');
-    lines.push('');
-    lines.push(question.trim() || '（未填写）');
     lines.push('');
     lines.push('# 解卦');
     lines.push('');
