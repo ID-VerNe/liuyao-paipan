@@ -111,10 +111,10 @@ jobs:
       - name: Security tools e2e
         run: php tests/security_tools_e2e.php
 
-      # 并发槽位：单元测试只证明 acquireSlot 对，这里证明 /llm.php 真的在调上游前抢了槽、
-      # 并且成功路径释放了（否则并发维度会"只进不出"）。
-      - name: Security llm concurrency
-        run: php tests/security_llm_concurrency.php
-
       - name: Knowledge base lazy load
         run: php tests/kb_lazy.php
+
+      # 判据本身也要被测：干净站点必须过、注入站点必须红、挑战页必须报"没验到"。
+      # 只测判定函数的话，"把判定接到 HTTP 上"那一段（拿错端点、状态码分支写反）没人管。
+      - name: Response integrity detector
+        run: php tests/integrity_detector.php

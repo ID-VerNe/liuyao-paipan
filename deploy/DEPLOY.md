@@ -131,6 +131,18 @@ POST /llm.php                     -> 带令牌 + 一次最小 messages 请求，
 
 如果 `health` 返回 `hasKey=false`，优先检查配置文件位置和 PHP 进程是否有读权限。
 
+### 5.1 响应完整性（宿主机可能往响应尾部注入东西）
+
+```bash
+php tools/response-integrity.php https://你的域名
+```
+
+它只看**尾部**：`/api.php` 的首个完整 JSON 之后必须只有空白，`/` 的 `</html>` 之后必须一个字节都没有。退出码 `0` 干净 / `1` 发现注入 / `2` 没验到（含被主机 WAF 挑战页拦住）。
+
+**`2` 不是干净**：这台主机常把请求挡到一张 200 返回的 JS 挑战页，脚本会标成 `[SKIP]`。看到一串 SKIP 的结论是"这次没验到"。
+
+为什么值得单独一测：注入进 `/api.php` 的字节会让标准 `JSON.parse` 直接失败，前端之所以还能跑，是因为 `parseJsonLoose` 在兜底；而注入进 HTML 的 `<script>` 是在**站点 origin 内执行**的。根因与迁移验收清单见 [`HOST-MIGRATION.md`](HOST-MIGRATION.md)。
+
 ## 6. WAF / JS Challenge
 
 站点当前有 `aes.js` 的 JS challenge（`?i=1`）。正常浏览器进入页面后会拿到 cookie，同源 XHR 一般可以继续。
@@ -237,23 +249,6 @@ GET /tools.php?action=ip        （需要 X-Liuyao-Token）
 > 如果面板强制开了 `mod_remoteip`：配 `RemoteIPHeader X-Forwarded-For` + `RemoteIPInternalProxy 127.0.0.1`（语义与 `ClientIp` 一致，都是取最右侧不可信跳），**不要**用 `RemoteIPHeader X-Real-IP`——那等于直接采信一个可以被客户端写满的单值头。开了之后 `REMOTE_ADDR` 已经是真实客户端，`ClientIp` 会自然退回 `REMOTE_ADDR`，此时 `source=remote` 但 `ip` 是公网地址，属于正常；也**不要**再把代理地址塞进 `LIUYAO_TRUSTED_PROXIES`。
 
 这个端点仍要令牌 + 每分钟限流，不是开放探测口；它只回"服务端看到的你自己"。
-
-### 7.2 并发槽位（`LIUYAO_MAX_LLM_CONCURRENCY_*`）
-
-`/llm.php` 原来只限"每 IP 每小时 60 次"，但那是**次数**，不是**同时在跑几个**。一个请求最长可以占 240 秒（`set_time_limit(240)` + 上游 `CURLOPT_TIMEOUT`），十几个并发就能把 php-fpm 池占满，这时候连 `/api.php` 排盘都会无响应——用户看到的是"整站挂了"，而不是"模型很慢"。
-
-并发槽位（默认每 IP 1、全局 3）就是挡这个的：
-
-```text
-LIUYAO_MAX_LLM_CONCURRENCY_IP=1        # 同一个人不该同时开两路长生成
-LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL=3    # 留余量给正常用户，同时保证 worker 不被吃光
-LIUYAO_LLM_SLOT_TTL=300                # 槽位过期回收（要大于 set_time_limit）
-```
-
-- 抢不到时回 **429**：每 IP 满 → `CONCURRENCY_LIMITED`；全局满 → `SERVER_BUSY`，都带 `Retry-After: 5`。前端只会把它显示成一句"稍后重试"，**不会**自动降级成规则稿，所以别指望限流时还有结果。
-- `0` 表示该维度不限（与其它配额一致）。
-- 槽位在正常结束与 `exit`/进程被硬切两侧都会释放（`finally` + `register_shutdown_function`，且释放是幂等的）；`TTL` 是最后一道保险，避免崩溃几次之后这个维度永久少槽。
-- 调这一层时别把 `LIUYAO_MAX_LLM_CONCURRENCY_GLOBAL` 设得比 php-fpm 的 worker 数还大——那样它挡不住真正的瓶颈。
 
 ## 8. 已排除的旧文件
 
