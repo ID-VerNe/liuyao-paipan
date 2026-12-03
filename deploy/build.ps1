@@ -65,6 +65,10 @@ foreach ($php in $phpFiles) {
 }
 if (-not (Test-Path (Join-Path $outDir '.htaccess'))) { throw '.htaccess 未生成' }
 if (-not (Test-Path (Join-Path $outDir 'kb\chunks.json'))) { throw 'kb/chunks.json 未打入' }
+# 派生文件缺失会让每次请求退回整读 5.7MB（功能正常但性能塌方），打包时直接拦下
+foreach ($kbDerived in @('kb\meta.json', 'kb\offsets.json')) {
+    if (-not (Test-Path (Join-Path $outDir $kbDerived))) { throw "$kbDerived 未打入：先跑 node tools/kb-shard.mjs" }
+}
 if (-not (Test-Path (Join-Path $outDir 'data\gua.json'))) { throw 'data/gua.json 未打入' }
 if (-not (Test-Path (Join-Path $outDir 'index.html'))) { throw 'index.html 未打入' }
 if (-not (Test-Path (Join-Path $outDir 'index.php'))) { throw 'index.php 跳转未打入' }

@@ -17,7 +17,7 @@ param(
     [string[]]$Require = @(
         'index.html', 'index.php', '.htaccess',
         'api.php', 'tools.php', 'llm.php', 'autoloader.php',
-        'kb/chunks.json', 'kb/index.json', 'data/gua.json',
+        'kb/chunks.json', 'kb/index.json', 'kb/meta.json', 'kb/offsets.json', 'data/gua.json',
         'certs/cacert.pem', 'skills/liuyao/SKILL.md',
         'skills/liuyao/references/ruleset.md', 'skills/liuyao/references/prompt-template.md',
         'skills/liuyao/references/yongshen.md'

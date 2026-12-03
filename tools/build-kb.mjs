@@ -7,11 +7,14 @@
  *
  * 用法: node tools/build-kb.mjs
  * 输出: kb/chunks.json, kb/index.json, kb/manifest.json
+ *       + kb/meta.json, kb/offsets.json（末尾由 kb-shard.mjs 生成，
+ *         让 /tools.php 不必每次请求都解析 5.7MB 正文）
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildShard } from './kb-shard.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BOOK_DIR = path.join(ROOT, '参考书');
@@ -249,7 +252,9 @@ function main() {
     files: fileStats,
   }, null, 2), 'utf8');
 
+  const shard = buildShard(OUT_DIR);
   console.log(`\n✔ chunk 总数 ${N}，索引词 ${Object.keys(kept).length} 个`);
+  console.log(`  派生: kb/meta.json + kb/offsets.json（书目 ${shard.books} 个，自检通过）`);
   console.log(`  输出: kb/chunks.json (${(fs.statSync(path.join(OUT_DIR, 'chunks.json')).size / 1024 / 1024).toFixed(2)} MB)`);
 }
 

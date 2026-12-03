@@ -108,6 +108,9 @@ https://你的域名/agent.php           -> 404
 GET  /api.php                     -> 返回一张排盘 JSON
 GET  /api.php?action=session      -> 返回会话令牌（token / expires_at）
 GET  /tools.php?action=stats      -> 带 X-Liuyao-Token：chunks / terms / books 三个计数
+                                     注意这个接口只读 kb/manifest.json，耗时对它没有判别力——
+                                     它慢只可能是 manifest 缺计数（旧产物）。要确认派生文件
+                                     生效，看下面 POST get_facts / read_reference 的耗时
 GET  /llm.php?action=health       -> {"ok":true,"data":{"hasKey":true}}（只回布尔，不回模型名/推理档位/网关地址）
 POST /llm.php                     -> 带令牌 + 一次最小 messages 请求，确认网关可达
 ```
@@ -171,6 +174,7 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名
 - [ ] 首页能打开，排盘正常
 - [ ] `/llm.php?action=health` 只返回 `{"ok":true,"data":{"hasKey":true}}`（无 model / reasoning_effort / base_url）
 - [ ] `/tools.php?action=stats` 带令牌返回 KB 计数（无令牌返回 401）
+- [ ] 带令牌 `POST /tools.php`（`search_references` 或 `read_reference`）在 200ms 内返回；几百 ms 说明 `kb/meta.json` / `kb/offsets.json` 没上传，正在退回整读 5.7MB（功能正常但慢）。`stats` 看不出这件事
 - [ ] 问一次「今晚几点出门跑步比较合适」，能看到 tool trace
 - [ ] trace 里出现 `search_references`，最终稿「依据」有 `[S#]`
 - [ ] `audit_draft` 通过后才出现 `submit_report`
