@@ -8,3 +8,9 @@ kb/
 agent-config.local.php
 deploy/public_html/
 deploy/*.zip
+
+# .plan/ 是任务草稿区（PR 描述、issue 正文、截图、临时脚本），
+# 只有两份早期文档是仓库内容，其余不入库。
+.plan/*
+!.plan/audit-report.md
+!.plan/enhancement-plan.md
