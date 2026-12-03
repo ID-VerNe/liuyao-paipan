@@ -256,18 +256,34 @@ class Quota
     }
 
     /** 预算操作专用锁：IP 与全局两个计数必须在同一临界区里判断+累加 */
+    /**
+     * 预留预算用的全局互斥锁。
+     *
+     * 20 路并发实测：直接 fopen('c') + flock 会偶发失败（约 1/20，`fopen` 撞上别的进程
+     * 刚建/正在截断层、或 Windows 上 flock 争用返回 false），`reserveBudget` 随即
+     * fail-closed 回 STORAGE_UNAVAILABLE。生产上这表现为正常请求偶发 503，不能接受。
+     *
+     * 这里做有限重试：重试失败后**仍然返回 null**（保持 fail-closed，不把锁拿不到
+     * 当成"放行"），但正常并发下不再随机失败。重试总时长约 30ms，量级远小于一次
+     * 实际的 LLM 请求，不会明显拖慢用户。
+     */
     private function acquireBudgetLock()
     {
         Storage::ensureDir($this->dir);
-        $lock = @fopen($this->dir . DIRECTORY_SEPARATOR . 'budget.lock', 'c');
-        if (!$lock) {
-            return null;
+        $path = $this->dir . DIRECTORY_SEPARATOR . 'budget.lock';
+        for ($attempt = 0; $attempt < 4; $attempt++) {
+            $lock = @fopen($path, 'c');
+            if ($lock) {
+                if (flock($lock, LOCK_EX)) {
+                    return $lock;
+                }
+                fclose($lock);
+            }
+            if ($attempt < 3) {
+                usleep(3000 * ($attempt + 1));
+            }
         }
-        if (!flock($lock, LOCK_EX)) {
-            fclose($lock);
-            return null;
-        }
-        return $lock;
+        return null;
     }
 
     /** 计数增减（delta 可为负），跨日先归零，结果不低于 0 */
