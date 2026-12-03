@@ -365,6 +365,12 @@ PHP);
     $c = integrity_cookie(true);
     eq('整串 cookie 原样透传', '__test=xyz; CONSENT=YES+', (string)$c['header']);
 
+    // cookie 来自环境变量或远端 JSON，含 CR/LF 就能往请求里塞新头。
+    putenv("LIUYAO_TEST_COOKIE=__test=abc\r\nX-Injected: 1");
+    $c = integrity_cookie(true);
+    ok('cookie 里的 CR/LF 被剥掉', !str_contains((string)$c['header'], "\n") && !str_contains((string)$c['header'], "\r"));
+    ok('剥掉后仍是正常 cookie 头', str_starts_with((string)$c['header'], '__test=abc'));
+
     putenv('LIUYAO_TEST_COOKIE');
 } finally {
     foreach ($procs as $p) {

@@ -223,7 +223,7 @@ function integrity_cookie(bool $refresh = false): array
 
     $raw = getenv('LIUYAO_TEST_COOKIE');
     if (is_string($raw) && trim($raw) !== '') {
-        $value = trim($raw);
+        $value = integrity_header_safe(trim($raw));
         $header = str_contains($value, '=') ? $value : '__test=' . $value;
         return $memo = ['header' => $header, 'source' => 'LIUYAO_TEST_COOKIE'];
     }
@@ -258,7 +258,7 @@ function integrity_cookie(bool $refresh = false): array
     curl_close($ch);
 
     $data = is_string($body) ? json_decode($body, true) : null;
-    $value = is_array($data) ? (string)($data['cookie'] ?? '') : '';
+    $value = integrity_header_safe(is_array($data) ? (string)($data['cookie'] ?? '') : '');
     if ($status !== 200 || $value === '') {
         return $memo = ['header' => null, 'source' => "cookie-bridge 领取失败（HTTP {$status}）"];
     }
@@ -267,6 +267,15 @@ function integrity_cookie(bool $refresh = false): array
     @chmod($cache, 0600);
 
     return $memo = ['header' => '__test=' . $value, 'source' => 'cookie-bridge（刚领取）'];
+}
+
+/**
+ * 头值消毒：cookie 来自环境变量或远端 JSON，含 CR/LF 就能往请求里插新头。
+ * curl 一般会拒绝这种串，但那是实现细节，不该当成防线。
+ */
+function integrity_header_safe(string $value): string
+{
+    return trim(str_replace(["\r", "\n", "\0"], '', $value));
 }
 
 /**
