@@ -115,6 +115,17 @@ jobs:
       - name: Security tools e2e
         run: php tests/security_tools_e2e.php
 
+      # 并发槽位：起两个 php -S 共享一个 sec 目录，验证 429 与槽位释放
+      - name: Security llm concurrency
+        run: php tests/security_llm_concurrency.php
+
+      # 访问口令：门关着的时候什么都别放过去
+      - name: Security access gate
+        run: php tests/security_access_gate.php
+
+      - name: Security unlock e2e
+        run: php tests/security_unlock_e2e.php
+
       - name: Knowledge base lazy load
         run: php tests/kb_lazy.php
 
