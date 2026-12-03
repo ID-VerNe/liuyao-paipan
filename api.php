@@ -59,8 +59,10 @@ if ($method === 'OPTIONS') {
 
 // 只声明 GET（随机/签发）、POST（指定爻值）、OPTIONS（预检）。
 // 其余方法以前会落到 GET 分支返回随机盘，调用方看不出自己用错了方法。
+// session 这个 URL 只接受 GET，Allow 不要写成整站的 GET, POST, OPTIONS。
+$isSessionAction = (($_GET['action'] ?? '') === 'session');
 if (!in_array($method, ['GET', 'POST'], true)) {
-    header('Allow: GET, POST, OPTIONS');
+    header('Allow: ' . ($isSessionAction ? 'GET' : 'GET, POST, OPTIONS'));
     api_error(405, 'METHOD_NOT_ALLOWED');
 }
 
@@ -124,10 +126,10 @@ try {
         if (strlen($raw) > $maxBytes) {
             api_error(413, 'PAYLOAD_TOO_LARGE', '请求体过大');
         }
-        // 空 body 仍按“未提供 coins”处理（等价于 {}），保持兼容；
-        // 非空 body 必须是 JSON object：畸形 JSON、数组、标量、null 一律 400。
+        // 只有真正空的 body 才按“未提供 coins”处理（等价于 {}）；
+        // 纯空白 / NUL / 畸形 JSON / 数组 / 标量 / null 一律 400。
         // 以前用 `json_decode(...) ?: []` 会把解析失败吞成空数组，静默随机起卦。
-        if (trim($raw) === '') {
+        if ($raw === '') {
             $input = [];
         } else {
             $trimmed = ltrim($raw);

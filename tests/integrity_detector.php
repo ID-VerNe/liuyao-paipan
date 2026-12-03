@@ -293,6 +293,28 @@ PHP);
     eq('部分跳过时 skipped=1', 1, $res['skipped']);
     eq('部分跳过时 failed=0', 0, $res['failed']);
     ok('部分跳过时 clean=false（与 CLI 退出码一致）', $res['clean'] === false);
+
+    // HTML 注入在 </body> 与 </html> 之间，且内容带 /aes.js 但没有已知特征。
+    // 旧逻辑只对 reason=tail 快速 FAIL，这种 between 会继续走到挑战页判定、被降级成
+    // SKIP（退出码 2），等于新检测白做。必须报 FAIL。
+    file_put_contents($tmp . '/html-between-aes.php', <<<'PHP'
+<?php
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+if ($path === '/') {
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!doctype html><html><body>ok</body><div><script src="/aes.js"></script>ad</div></html>';
+    return;
+}
+header('Content-Type: application/json; charset=utf-8');
+echo '{"ok":true,"data":{"token":"v1.a.b"}}';
+PHP);
+    $e = startServer($tmp . '/html-between-aes.php', $tmp);
+    $procs[] = $e['proc'];
+    $res = integrity_run($e['base']);
+    eq('between + /aes.js 仍算失败', 1, $res['failed']);
+    eq('between + /aes.js 不被降级成 SKIP', 0, $res['skipped']);
+    ok('between + /aes.js 整体 NOT clean', $res['clean'] === false);
+    ok('报告点明 body 与 html 之间', str_contains(implode("\n", $res['lines']), '之间有第三方内容'));
 } finally {
     foreach ($procs as $p) {
         if (is_resource($p)) {

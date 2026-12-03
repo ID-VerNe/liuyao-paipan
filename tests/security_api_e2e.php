@@ -241,6 +241,11 @@ try {
     $r = req($a['base'] . '/api.php', '{}', ['Content-Type: application/json']);
     eq(200, $r['status'], '空对象仍按省略 coins 处理（兼容）');
 
+    // 纯空白 body 不是"空 body"：以前 trim 后为空就按 {} 处理，等于把打错的请求当成功。
+    $r = req($a['base'] . '/api.php', "   \n\t ", ['Content-Type: application/json']);
+    eq(400, $r['status'], '纯空白 body 回 400');
+    eq('BAD_JSON', json_decode($r['body'], true)['error'] ?? null, '纯空白 body 错误码 BAD_JSON');
+
     $r = req($a['base'] . '/api.php', null, [], 'PUT');
     eq(405, $r['status'], 'PUT 回 405');
     ok((bool)preg_grep('/^allow:\s*GET, POST, OPTIONS$/i', $r['headers']), '405 带完整 Allow');
@@ -252,6 +257,11 @@ try {
     $r = req($a['base'] . '/api.php?action=session', '{}', ['Content-Type: application/json']);
     eq(405, $r['status'], 'POST 打 session 回 405');
     ok((bool)preg_grep('/^allow:\s*GET$/i', $r['headers']), '405 带 Allow: GET');
+
+    // 方法白名单这条分支也要按 session 收窄，否则 PUT 会被告知可以 POST，重试仍是 405。
+    $r = req($a['base'] . '/api.php?action=session', null, [], 'PUT');
+    eq(405, $r['status'], 'PUT 打 session 回 405');
+    ok((bool)preg_grep('/^allow:\s*GET$/i', $r['headers']), 'session 的 405 不谎报 POST');
 
     $r = req($a['base'] . '/api.php', '', [], 'OPTIONS');
     eq(204, $r['status'], 'OPTIONS 预检仍是 204');

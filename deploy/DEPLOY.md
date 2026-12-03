@@ -137,7 +137,7 @@ POST /llm.php                     -> 带令牌 + 一次最小 messages 请求，
 php tools/response-integrity.php https://你的域名
 ```
 
-它只看**尾部**：`/api.php` 的首个完整 JSON 之后必须只有空白，`/` 的 `</html>` 之后必须一个字节都没有。退出码 `0` 干净 / `1` 发现注入 / `2` 没验到（含被主机 WAF 挑战页拦住）。
+它看三处：`/api.php` 的首个完整 JSON 之后必须只有空白；`/` 的 `</body>` 与 `</html>` 之间必须只有空白、正文不得出现 `host.coms.su` / `Host Provided By` / `ShanHuYun`、`</html>` 之后必须一个字节都没有。退出码 `0` 干净 / `1` 发现注入 / `2` 没验到（含被主机 WAF 挑战页拦住）。
 
 **`2` 不是干净**：这台主机常把请求挡到一张 200 返回的 JS 挑战页，脚本会标成 `[SKIP]`。看到一串 SKIP 的结论是"这次没验到"。
 
