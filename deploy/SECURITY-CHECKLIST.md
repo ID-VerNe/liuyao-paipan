@@ -65,7 +65,9 @@ pwsh -File tools/retest-security.ps1 -BaseUrl https://你的域名 -SkipTlsCheck
 | health | `data` 只有 `hasKey` 一个键，值是布尔；不含 `model` / `reasoning_effort` / `base_url` / `PHP/8.x` |
 | tools | `stats` 无令牌 401 `UNAUTHORIZED`；带令牌 200 且 `data` 只有 `chunks,terms,books` |
 | 引用范围 | `read_reference` 传未检索过的 id → 200 信封 + `REFERENCE_FORBIDDEN`，**不带正文** |
-| 错误体 | `POST /api.php` 非法爻值 → 500 `SERVER_ERROR`，不含异常原文、类名、源码路径 |
+| 错误体 | `POST /api.php` 非法爻值 → 400 `INVALID_COINS`，不含异常原文、类名、源码路径 |
+| 限额 | 连续请求 `/api.php` 超过 `LIUYAO_MAX_API_REQ_PER_MIN_IP` 后回 429 `RATE_LIMITED` + `Retry-After: 60`；`POST` body 超过 `LIUYAO_MAX_API_PAYLOAD_BYTES`（默认 8192，即 8KB）回 413 |
+| 安全数据目录 | 主机面板里 `LIUYAO_SEC_DIR` **已显式设置**成站点根之外的私有目录（不要用默认的共享 `/tmp`）。注意 `ensureDir` 只对**新建**目录做 `0700`、对新建文件做 `0600`；目录若已存在则不修正权限，`*.lock` 走默认 umask（通常 0644），手动 `chmod -R 700` 一次即可 |
 | 目录保护 | `kb/`、`src/`、`certs/`、`data/`、`skills/`、`tests/`、`tools/`、`agent-config.local.php`、`agent.php`、`README.md` 直接访问都是 403/404 |
 
 失败时按下面的对照表处理，**不要**把“脚本报红但站点能打开”当成小事。

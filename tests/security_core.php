@@ -13,6 +13,7 @@ putenv('LIUYAO_SEC_DIR=' . $secRoot);
 require_once __DIR__ . '/../autoloader.php';
 
 use LiuYao\Agent\ChartTool;
+use LiuYao\Agent\LlmProxy;
 use LiuYao\Agent\PublicToolException;
 use LiuYao\Agent\ToolService;
 use LiuYao\Security\LlmRequestValidator;
@@ -478,6 +479,83 @@ $unknown = new PublicToolException('SOMETHING_NEW', 'internal detail that must n
 eq('TOOL_FAILED', $unknown->errorCode, '未登记的错误码降级成 TOOL_FAILED');
 ok(!str_contains($unknown->safeMessage, 'internal detail'), '未登记错误的安全文案不回内部细节');
 eq([], $unknown->suggested, '未登记错误不采用调用方给的 suggested');
+
+// ---------------------------------------------------------------- 爻值类型
+echo "[ChartTool 爻值类型]\n";
+$coinResult = function (array $coins): string {
+    try {
+        ChartTool::cast($coins);
+        return 'OK';
+    } catch (PublicToolException $e) {
+        return $e->errorCode;
+    }
+};
+eq('OK', $coinResult([6, 7, 8, 9, 7, 8]), '整数直接通过');
+eq('OK', $coinResult(['6', '7', '8', '9', '7', '8']), '整数字符串（模型常见输出）仍接受');
+eq('INVALID_COINS', $coinResult([6, 7, 8, 9, 7, 8.9]), '浮点 8.9 不再被静默截断成 8');
+eq('INVALID_COINS', $coinResult([6, 7, 8, 9, 7, 8.0]), '浮点 8.0 也拒绝（类型不对）');
+eq('INVALID_COINS', $coinResult([6, 7, 8, 9, 7, true]), '布尔拒绝');
+eq('INVALID_COINS', $coinResult([6, 7, 8, 9, 7, null]), 'null 拒绝');
+eq('INVALID_COINS', $coinResult(['6', '7', '8', '9', '7', '8.9']), '带小数的字符串拒绝');
+eq('INVALID_COINS', $coinResult([6, 7, 8, 9, 7, 'x']), '非数字字符串拒绝');
+eq('INVALID_COINS', $coinResult([6, 7, 8, 9, 7]), '个数不足仍是 INVALID_COINS');
+
+// ---------------------------------------------------------------- LLM 响应裁剪
+echo "[LlmProxy 响应裁剪]\n";
+$upstream = [
+    'id' => 'chatcmpl-upstream-id',
+    'object' => 'chat.completion',
+    'created' => 1700000000,
+    'model' => 'coarena/gpt-6-luna',
+    'system_fingerprint' => 'fp_secret',
+    'choices' => [[
+        'index' => 0,
+        'message' => ['role' => 'assistant', 'content' => 'ARR', 'reasoning' => '思维链不要出站', 'refusal' => null],
+        'finish_reason' => 'stop',
+    ]],
+    'usage' => ['prompt_tokens' => 11, 'completion_tokens' => 5, 'total_tokens' => 16],
+];
+$clean = LlmProxy::sanitizeResponse($upstream);
+ok(!isset($clean['id']), '上游 request id 被裁掉');
+ok(!isset($clean['model']), '上游模型标识被裁掉');
+ok(!isset($clean['system_fingerprint']), 'system_fingerprint 被裁掉');
+ok(!isset($clean['choices'][0]['message']['reasoning']), 'reasoning 全文不出站');
+eq('ARR', $clean['choices'][0]['message']['content'], 'content 保留');
+eq('stop', $clean['choices'][0]['finish_reason'], 'finish_reason 保留');
+eq(16, $clean['usage']['total_tokens'], 'usage.total_tokens 保留（预算结算要用）');
+
+$withTools = ['choices' => [[
+    'index' => 0,
+    'message' => [
+        'role' => 'assistant',
+        'content' => null,
+        'tool_calls' => [['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'get_facts', 'arguments' => '{}']]],
+    ],
+]]];
+$cleanTools = LlmProxy::sanitizeResponse($withTools);
+eq('get_facts', $cleanTools['choices'][0]['message']['tool_calls'][0]['function']['name'] ?? '', 'tool_calls 原样透传');
+ok(array_key_exists('content', $cleanTools['choices'][0]['message']), 'content 为 null 时字段仍存在');
+eq(null, $cleanTools['choices'][0]['message']['content'], '工具调用轮次的 content 保持 null，不被改写成空串');
+
+// content 的四种形态：键缺失 / 显式 null / 字符串 / 非字符串（分段数组、数字）
+$contentCase = static function ($message): array {
+    $r = LlmProxy::sanitizeResponse(['choices' => [['index' => 0, 'message' => $message]]]);
+    return $r['choices'][0]['message'];
+};
+eq('', $contentCase(['role' => 'assistant'])['content'], 'content 键缺失时补空串');
+eq(null, $contentCase(['role' => 'assistant', 'content' => null])['content'], 'content 显式 null 时保留 null');
+eq('ARR', $contentCase(['role' => 'assistant', 'content' => 'ARR'])['content'], 'content 字符串原样保留');
+$warned = null;
+set_error_handler(static function (int $no, string $str) use (&$warned): bool {
+    $warned = $str;
+    return true;
+});
+$arrayContent = $contentCase(['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ARR']]]);
+$numContent = $contentCase(['role' => 'assistant', 'content' => 123]);
+restore_error_handler();
+eq('', $arrayContent['content'], 'content 为分段数组时丢掉，不把 "Array" 当正文');
+eq('', $numContent['content'], 'content 为数字时丢掉');
+eq(null, $warned, 'content 非字符串时不产生 PHP notice（Array to string conversion）');
 
 // ---------------------------------------------------------------- Done
 echo "========================================\n";

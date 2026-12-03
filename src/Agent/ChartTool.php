@@ -32,18 +32,43 @@ class ChartTool
         return $coins;
     }
 
-    /** @param int[] $coins */
+    /**
+     * 爻值只接受整数 6/7/8/9。
+     *
+     * 以前用 array_map('intval')，`"6"`、`8.9`、`true` 都会被静默转换：
+     * 8.9 变成 8 之后能起出一张"正常"的盘，调用方以为自己的非法输入被接受了。
+     * 现在只容忍 JSON 里常见的整数字符串（模型有时把数字写成 "6"），
+     * 浮点、布尔、null 一律按非法输入拒绝。
+     *
+     * @param array<int, mixed> $coins
+     * @return int[]
+     */
+    private static function normalizeCoins(array $coins): array
+    {
+        $normalized = [];
+        foreach ($coins as $c) {
+            if (is_int($c)) {
+                $value = $c;
+            } elseif (is_string($c) && preg_match('/^[6-9]$/', $c) === 1) {
+                $value = (int)$c;
+            } else {
+                throw PublicToolException::invalidCoins('coins item is not an integer: ' . gettype($c));
+            }
+            if (!in_array($value, [6, 7, 8, 9], true)) {
+                throw PublicToolException::invalidCoins('coins value out of 6/7/8/9');
+            }
+            $normalized[] = $value;
+        }
+        return $normalized;
+    }
+
+    /** @param array<int, mixed> $coins */
     public static function cast(array $coins): array
     {
         if (count($coins) !== 6) {
             throw PublicToolException::invalidCoins('coins count=' . count($coins));
         }
-        $coins = array_map('intval', $coins);
-        foreach ($coins as $c) {
-            if (!in_array($c, [6, 7, 8, 9], true)) {
-                throw PublicToolException::invalidCoins('coins value out of 6/7/8/9');
-            }
-        }
+        $coins = self::normalizeCoins($coins);
 
         $service = new LiuYaoService();
         $date = new \DateTime('now', new \DateTimeZone('Asia/Shanghai'));

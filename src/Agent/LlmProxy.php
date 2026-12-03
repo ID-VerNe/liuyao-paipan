@@ -60,7 +60,61 @@ class LlmProxy
             $msg = $json['error']['message'] ?? ('HTTP ' . $code);
             throw new \RuntimeException('模型接口错误：' . mb_substr((string)$msg, 0, 300));
         }
-        return $json;
+        return self::sanitizeResponse($json);
+    }
+
+    /**
+     * 只回放前端真正用到的字段。
+     *
+     * 上游响应里有 `id`（request id，可用于对账）、`model`（上游模型名）、
+     * `choices[].message.reasoning`（思维链全文）——这些都不该出站：
+     * `/llm.php?action=health` 特意只回 hasKey 就是为了藏模型标识。
+     */
+    public static function sanitizeResponse(array $json): array
+    {
+        $choices = [];
+        foreach ((array)($json['choices'] ?? []) as $choice) {
+            if (!is_array($choice)) {
+                continue;
+            }
+            $message = is_array($choice['message'] ?? null) ? $choice['message'] : [];
+            // 注意用 array_key_exists 而不是 `?? ''`：`??` 会把上游显式的 null 当成"缺失"，
+            // 工具调用轮次就又被改写成空串了。
+            $content = array_key_exists('content', $message) ? $message['content'] : '';
+            $clean = [
+                'role' => (string)($message['role'] ?? 'assistant'),
+                // 工具调用轮次上游给的是 null，原样保留：改写成 '' 会让这一轮变成
+                // "带空文本的 assistant 消息"，个别严格端会因此挑剔。
+                // 只放行 string 与 null；分段数组等其它形态一律丢掉——`(string)` 一个数组
+                // 既会抛 "Array to string conversion" notice，又会把 "Array" 当正文发出去。
+                'content' => is_string($content) || $content === null ? $content : '',
+            ];
+            if (isset($message['tool_calls']) && is_array($message['tool_calls'])) {
+                $clean['tool_calls'] = $message['tool_calls'];
+            }
+            $choices[] = [
+                'index' => (int)($choice['index'] ?? count($choices)),
+                'message' => $clean,
+                'finish_reason' => $choice['finish_reason'] ?? null,
+            ];
+        }
+
+        $out = [
+            'object' => 'chat.completion',
+            'created' => (int)($json['created'] ?? 0),
+            'choices' => $choices,
+        ];
+
+        $usage = $json['usage'] ?? null;
+        if (is_array($usage)) {
+            $out['usage'] = [
+                'prompt_tokens' => (int)($usage['prompt_tokens'] ?? 0),
+                'completion_tokens' => (int)($usage['completion_tokens'] ?? 0),
+                'total_tokens' => (int)($usage['total_tokens'] ?? 0),
+            ];
+        }
+
+        return $out;
     }
 
     // 流式转发已移除：/llm.php 只支持非流式（流式是 issue 里点名的 DoS 面）。
